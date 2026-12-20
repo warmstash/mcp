@@ -10,11 +10,15 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const CLI_PATH = path.join(REPO_ROOT, "dist", "cli.js");
-const XRAY_BIN = "/home/ubuntu/projects/warmstash/xray/target/release/xray";
+const XRAY_BIN = process.env["XRAY_BIN"] || "/home/ubuntu/projects/warmstash/xray/target/release/xray";
 
 describe("Live compiled xray binary -> xray-mcp E2E", () => {
-  it("records a real Linux workload with xray and analyzes it end-to-end through MCP", async () => {
+  it("records a real Linux workload with xray and analyzes it end-to-end through MCP", async (t) => {
     if (!fs.existsSync(XRAY_BIN)) {
+      if (process.env["CI"]) {
+        t.skip(`No compiled xray binary at ${XRAY_BIN} (set XRAY_BIN to enable on CI)`);
+        return;
+      }
       throw new Error(`Expected compiled xray binary at ${XRAY_BIN}`);
     }
 
