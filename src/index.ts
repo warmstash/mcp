@@ -1,0 +1,23 @@
+export { createXrayMcpServer, SERVER_NAME, SERVER_VERSION } from "./server.js";
+export { ReportStore, isReportFailed } from "./ingest/store.js";
+export { loadReportsFromPath, loadReportFromInlineJson } from "./ingest/loader.js";
+export { fetchGithubXrayReports } from "./ingest/github.js";
+export { extractZipEntries } from "./ingest/zip.js";
+export { parseXrayReport, isLikelyXrayReport, XrayReportSchema } from "./schema/xray.js";
+export type { XrayReport, LoadedReport, ReportEnrichment } from "./schema/xray.js";
+export { analyzeBuild } from "./analysis/build-analyzer.js";
+export { listAnalyzedSteps, inspectStep } from "./analysis/step-analyzer.js";
+export { analyzeMachineSizing } from "./analysis/rightsizing-engine.js";
+export { compareRunnerProviders } from "./analysis/provider-comparator.js";
+export { compareRuns } from "./analysis/report-diff.js";
+export { analyzeFleet } from "./analysis/fleet-analyzer.js";
+export { analyzeCacheOpportunity } from "./analysis/cache-advisor.js";
+export { generateOptimizationPlaybook } from "./analysis/optimization-playbook.js";
+export { CPU_SKU_CATALOG, resolveCpuSku, computeSkuRatio } from "./analysis/cpu-skus.js";
+export {
+  RUNNER_PROVIDER_CATALOG,
+  PRICING_AS_OF,
+  detectProviderFromReport,
+  computeRunCostUsd,
+  findClosestTier,
+} from "./analysis/provider-catalog.js";

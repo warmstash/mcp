@@ -1,0 +1,63 @@
+{
+  "name": "@warmstash/xray-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MCP server for deep WarmStash X-Ray CI build analysis, multi-provider runner comparison, machine rightsizing, and cache ROI",
+  "author": {
+    "name": "WarmStash",
+    "url": "https://warmstash.com/"
+  },
+  "license": "UNLICENSED",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": {
+    "warmstash-xray-mcp": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/warmstash/xray-mcp.git"
+  },
+  "homepage": "https://warmstash.com/",
+  "bugs": {
+    "url": "https://github.com/warmstash/xray-mcp/issues"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "warmstash",
+    "xray",
+    "github-actions",
+    "ci-analytics",
+    "runner-comparison",
+    "finops",
+    "github-actions-cache"
+  ],
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "oxlint": "^1.97.0",
+    "tsx": "^4.23.15",
+    "typescript": "^5.8.3"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/chmod-cli.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "oxlint -c .oxlintrc.json src tests scripts",
+    "test": "node scripts/run-tests.mjs all",
+    "test:unit": "node scripts/run-tests.mjs unit",
+    "test:e2e": "node scripts/run-tests.mjs e2e",
+    "check": "npm run lint && npm run typecheck && npm run build && npm test"
+  }
+}

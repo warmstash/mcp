@@ -1,0 +1,43 @@
+{
+  "schema_version": "1.0",
+  "xray_version": "0.3.0",
+  "telemetry_level": "standard",
+  "run_context": {
+    "repository": "warmstash/xray",
+    "workflow": "Matrix CI",
+    "job_name": "Dogfood (macos-15)",
+    "run_id": 6002,
+    "runner_name": "GitHub Actions 100006002",
+    "runner_os": "macOS",
+    "runner_arch": "ARM64",
+    "step_name_source": "fallback",
+    "pre_started_at_utc": "2026-12-18T11:00:00.000Z",
+    "job_duration_ms": 45000
+  },
+  "hardware": {
+    "os_family": "darwin",
+    "arch": "arm64",
+    "cpu_model": "Apple M1 Max",
+    "logical_cpus": 3,
+    "kernel_release": "24.3.0",
+    "mem_total_mib": 7168
+  },
+  "storage": {
+    "mounts": []
+  },
+  "samples": [],
+  "steps": [],
+  "collector_meta": {
+    "sample_interval_ms": 1000,
+    "proc_poll_interval_ms": 250,
+    "samples_collected": 0,
+    "samples_dropped": 0,
+    "process_spans_total": 0,
+    "sampler_cpu_ms": 0,
+    "sampler_cpu_pct": 0,
+    "sampler_peak_rss_kib": 0,
+    "warnings": [
+      "1 Hz /proc + PSI profiling is Linux-only in warmstash/xray v1"
+    ]
+  }
+}
