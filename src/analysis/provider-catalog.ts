@@ -6,6 +6,7 @@ export type BillingGranularity = "minute_ceil" | "second";
 export interface RunnerTierSpec {
   id: string;
   label: string;
+  os?: "linux" | "macos" | "windows";
   arch: "x86_64" | "arm64";
   vcpus: number;
   ramGib: number;
@@ -57,6 +58,11 @@ export const RUNNER_PROVIDER_CATALOG: RunnerProviderSpec[] = [
       { id: "gha-arm-8c", label: "Larger Linux ARM64 (8 vCPU)", arch: "arm64", vcpus: 8, ramGib: 32, diskGib: 300, diskTransport: "scsi_or_virtual", ratePerMinUsd: 0.014, defaultSkuKey: "cobalt-100" },
       { id: "gha-arm-16c", label: "Larger Linux ARM64 (16 vCPU)", arch: "arm64", vcpus: 16, ramGib: 64, diskGib: 600, diskTransport: "scsi_or_virtual", ratePerMinUsd: 0.026, defaultSkuKey: "cobalt-100" },
       { id: "gha-arm-32c", label: "Larger Linux ARM64 (32 vCPU)", arch: "arm64", vcpus: 32, ramGib: 128, diskGib: 1200, diskTransport: "scsi_or_virtual", ratePerMinUsd: 0.050, defaultSkuKey: "cobalt-100" },
+      { id: "gha-mac-arm-3c", label: "macos-15 (3 vCPU Apple Silicon)", os: "macos", arch: "arm64", vcpus: 3, ramGib: 7, diskGib: 14, diskTransport: "nvme", ratePerMinUsd: 0.062, defaultSkuKey: "cobalt-100" },
+      { id: "gha-win-x64-2c", label: "windows-latest (2 vCPU)", os: "windows", arch: "x86_64", vcpus: 2, ramGib: 8, diskGib: 75, diskTransport: "scsi_or_virtual", ratePerMinUsd: 0.010, defaultSkuKey: "xeon-8573c" },
+      { id: "gha-win-x64-4c", label: "Larger Windows x64 (4 vCPU)", os: "windows", arch: "x86_64", vcpus: 4, ramGib: 16, diskGib: 150, diskTransport: "scsi_or_virtual", ratePerMinUsd: 0.022, defaultSkuKey: "xeon-8573c" },
+      { id: "gha-win-x64-8c", label: "Larger Windows x64 (8 vCPU)", os: "windows", arch: "x86_64", vcpus: 8, ramGib: 32, diskGib: 300, diskTransport: "scsi_or_virtual", ratePerMinUsd: 0.042, defaultSkuKey: "xeon-8573c" },
+      { id: "gha-win-x64-16c", label: "Larger Windows x64 (16 vCPU)", os: "windows", arch: "x86_64", vcpus: 16, ramGib: 64, diskGib: 600, diskTransport: "scsi_or_virtual", ratePerMinUsd: 0.082, defaultSkuKey: "epyc-9v74" },
     ],
   },
   {
@@ -76,6 +82,7 @@ export const RUNNER_PROVIDER_CATALOG: RunnerProviderSpec[] = [
       { id: "bs-x64-8c", label: "blacksmith-8vcpu-ubuntu-2404", arch: "x86_64", vcpus: 8, ramGib: 32, diskGib: 250, diskTransport: "nvme", ratePerMinUsd: 0.016, defaultSkuKey: "ryzen-9-9950x" },
       { id: "bs-x64-16c", label: "blacksmith-16vcpu-ubuntu-2404", arch: "x86_64", vcpus: 16, ramGib: 64, diskGib: 400, diskTransport: "nvme", ratePerMinUsd: 0.032, defaultSkuKey: "ryzen-9-9950x" },
       { id: "bs-x64-32c", label: "blacksmith-32vcpu-ubuntu-2404", arch: "x86_64", vcpus: 32, ramGib: 128, diskGib: 600, diskTransport: "nvme", ratePerMinUsd: 0.064, defaultSkuKey: "ryzen-9-9950x" },
+      { id: "bs-mac-arm-6c", label: "blacksmith-6vcpu-macos-latest", os: "macos", arch: "arm64", vcpus: 6, ramGib: 14, diskGib: 100, diskTransport: "nvme", ratePerMinUsd: 0.050, defaultSkuKey: "cobalt-100" },
     ],
   },
   {
@@ -118,6 +125,7 @@ export const RUNNER_PROVIDER_CATALOG: RunnerProviderSpec[] = [
       { id: "wb-arm-2c", label: "warp-ubuntu-latest-arm64-2x", arch: "arm64", vcpus: 2, ramGib: 8, diskGib: 75, diskTransport: "nvme", ratePerMinUsd: 0.003, defaultSkuKey: "graviton-3" },
       { id: "wb-arm-4c", label: "warp-ubuntu-latest-arm64-4x", arch: "arm64", vcpus: 4, ramGib: 16, diskGib: 150, diskTransport: "nvme", ratePerMinUsd: 0.006, defaultSkuKey: "graviton-3" },
       { id: "wb-arm-8c", label: "warp-ubuntu-latest-arm64-8x", arch: "arm64", vcpus: 8, ramGib: 32, diskGib: 250, diskTransport: "nvme", ratePerMinUsd: 0.012, defaultSkuKey: "graviton-3" },
+      { id: "wb-mac-arm-6c", label: "warp-macos-15-arm64-6x", os: "macos", arch: "arm64", vcpus: 6, ramGib: 14, diskGib: 100, diskTransport: "nvme", ratePerMinUsd: 0.080, defaultSkuKey: "cobalt-100" },
     ],
   },
   {
@@ -190,6 +198,7 @@ export const RUNNER_PROVIDER_CATALOG: RunnerProviderSpec[] = [
       { id: "tk-x64-4c", label: "tenki 4 vCPU", arch: "x86_64", vcpus: 4, ramGib: 16, diskGib: 150, diskTransport: "nvme", ratePerMinUsd: 0.008, defaultSkuKey: "epyc-9654" },
       { id: "tk-x64-8c", label: "tenki 8 vCPU", arch: "x86_64", vcpus: 8, ramGib: 32, diskGib: 250, diskTransport: "nvme", ratePerMinUsd: 0.016, defaultSkuKey: "epyc-9654" },
       { id: "tk-x64-16c", label: "tenki 16 vCPU", arch: "x86_64", vcpus: 16, ramGib: 64, diskGib: 400, diskTransport: "nvme", ratePerMinUsd: 0.032, defaultSkuKey: "epyc-9654" },
+      { id: "tk-mac-arm-4c", label: "tenki-macos-4c", os: "macos", arch: "arm64", vcpus: 4, ramGib: 14, diskGib: 100, diskTransport: "nvme", ratePerMinUsd: 0.040, defaultSkuKey: "cobalt-100" },
     ],
   },
   {
@@ -397,14 +406,24 @@ export function detectProviderFromReport(
   return { provider: "unknown", confidence: "low", evidence: [] };
 }
 
+export function normalizeOs(raw: string | null | undefined): "linux" | "macos" | "windows" {
+  const low = (raw ?? "").toLowerCase();
+  if (low.includes("darwin") || low.includes("mac")) return "macos";
+  if (low.includes("win")) return "windows";
+  return "linux";
+}
+
 export function findClosestTier(
   providerId: string,
   vcpus: number,
   arch: "x86_64" | "arm64" = "x86_64",
+  os: "linux" | "macos" | "windows" = "linux",
 ): RunnerTierSpec {
   const spec = getProviderSpec(providerId);
-  const archTiers = spec.tiers.filter((t) => t.arch === arch);
-  const pool = archTiers.length > 0 ? archTiers : spec.tiers;
+  const osTiers = spec.tiers.filter((t) => (t.os ?? "linux") === os);
+  const osPool = osTiers.length > 0 ? osTiers : spec.tiers;
+  const archTiers = osPool.filter((t) => t.arch === arch);
+  const pool = archTiers.length > 0 ? archTiers : osPool;
   let best = pool[0]!;
   let bestDist = Math.abs(best.vcpus - vcpus);
   for (const t of pool) {

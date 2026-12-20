@@ -7,6 +7,7 @@ import {
   findClosestTier,
   getProviderSpec,
   normalizeArch,
+  normalizeOs,
 } from "./provider-catalog.js";
 import { analyzeCacheOpportunity } from "./cache-advisor.js";
 
@@ -24,6 +25,7 @@ export interface EmpiricalProviderGroup {
   provider: string;
   cpuSkuKey: string | null;
   vcpus: number;
+  os: string;
   arch: string;
   runCount: number;
   wallMs: { p50: number; p90: number; mean: number; min: number; max: number; cvPct: number };
@@ -184,13 +186,14 @@ export function compareRunnerProviders(
   const runsPerMonth = Math.max(1, options.runsPerMonth ?? 500);
   const customRates = options.customRatesPerMin ?? {};
 
-  // Group reports for empirical comparison.
+  // Group reports for empirical comparison (keeping OS distinct so Linux/macOS/Windows never merge).
   const groupsMap = new Map<string, LoadedReport[]>();
   for (const loaded of reports) {
     const det = detectProviderFromReport(loaded.report, loaded.enrichment);
     const hw = loaded.report.hardware;
+    const os = normalizeOs(hw.os_family);
     const arch = normalizeArch(hw.arch);
-    const key = `${det.provider}|${hw.cpu_sku_key ?? "unknown"}|${hw.logical_cpus}|${arch}`;
+    const key = `${det.provider}|${os}|${hw.cpu_sku_key ?? "unknown"}|${hw.logical_cpus}|${arch}`;
     const bucket = groupsMap.get(key);
     if (bucket) bucket.push(loaded);
     else groupsMap.set(key, [loaded]);
@@ -204,7 +207,7 @@ export function compareRunnerProviders(
   );
 
   const empiricalGroupsRaw = Array.from(groupsMap.entries()).map(([groupKey, items]) => {
-    const [provider = "unknown", skuRaw = "unknown", vcpusRaw = "1", arch = "x86_64"] =
+    const [provider = "unknown", os = "linux", skuRaw = "unknown", vcpusRaw = "1", arch = "x86_64"] =
       groupKey.split("|");
     const vcpus = Number.parseInt(vcpusRaw, 10) || 1;
     const analyses = items.map((i) => analysesByReport.get(i.id)!);
@@ -233,6 +236,7 @@ export function compareRunnerProviders(
       provider,
       cpuSkuKey: skuRaw === "unknown" ? null : skuRaw,
       vcpus,
+      os,
       arch,
       runCount: items.length,
       wallMs: wall,
@@ -368,6 +372,7 @@ export function compareRunnerProviders(
       providerId,
       targetVcpus,
       isArmVariant ? "arm64" : normalizeArch(refLoaded.report.hardware.arch),
+      normalizeOs(refLoaded.report.hardware.os_family),
     );
     const targetSku = getCpuSkuByKey(tier.defaultSkuKey) ?? refSku;
 
@@ -443,6 +448,7 @@ export function compareRunnerProviders(
     "github-hosted",
     targetVcpus,
     normalizeArch(refLoaded.report.hardware.arch),
+    normalizeOs(refLoaded.report.hardware.os_family),
   );
   const savedMs = cacheAdvice.estimatedSavings.expectedSecondsPerRun * 1000;
   const hybridExpectedMs = Math.max(

@@ -6,6 +6,7 @@ import {
   findClosestTier,
   getProviderSpec,
   normalizeArch,
+  normalizeOs,
   type RunnerTierSpec,
 } from "./provider-catalog.js";
 
@@ -237,13 +238,14 @@ export function analyzeMachineSizing(
   const targetProvider = options.targetProvider ?? detected.provider;
   const providerSpec = getProviderSpec(targetProvider);
   const currentArch = normalizeArch(ref.report.hardware.arch);
+  const currentOs = normalizeOs(ref.report.hardware.os_family);
   const currentVcpus = Math.max(1, ref.report.hardware.logical_cpus);
   const currentRamGib = round2(ref.report.hardware.mem_total_mib / 1024);
 
   const avgWallMs = Math.round(
     reports.reduce((acc, l) => acc + l.report.run_context.job_duration_ms, 0) / reports.length,
   );
-  const currentTier = findClosestTier(detected.provider, currentVcpus, currentArch);
+  const currentTier = findClosestTier(detected.provider, currentVcpus, currentArch, currentOs);
   const currentCost = computeRunCostUsd(
     avgWallMs,
     detected.provider,
@@ -342,12 +344,14 @@ export function analyzeMachineSizing(
   const singleCoreWallFraction = round2(singleMs / fracDenom);
   const fixedNonCpuWallFraction = round2(fixedMs / fracDenom);
 
-  // Build candidate tiers (same arch, <= 32 vCPU to stay realistic).
-  const candidatePool: RunnerTierSpec[] = providerSpec.tiers
-    .filter((t) => t.arch === currentArch && t.vcpus <= 32)
+  // Build candidate tiers (matching OS and arch, <= 32 vCPU to stay realistic).
+  const osFiltered = providerSpec.tiers.filter((t) => (t.os ?? "linux") === currentOs && t.vcpus <= 32);
+  const osPool = osFiltered.length > 0 ? osFiltered : providerSpec.tiers.filter((t) => t.vcpus <= 32);
+  const candidatePool: RunnerTierSpec[] = osPool
+    .filter((t) => t.arch === currentArch)
     .slice();
   if (candidatePool.length === 0) {
-    candidatePool.push(...providerSpec.tiers.filter((t) => t.vcpus <= 32));
+    candidatePool.push(...osPool);
   }
 
   const candidates: CandidateTierProjection[] = candidatePool.map((tier) => {

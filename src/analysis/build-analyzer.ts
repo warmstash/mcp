@@ -11,6 +11,7 @@ import {
   detectProviderFromReport,
   findClosestTier,
   normalizeArch,
+  normalizeOs,
   type DetectedProvider,
 } from "./provider-catalog.js";
 
@@ -192,7 +193,8 @@ export function analyzeBuild(
 
   const detected = detectProviderFromReport(r, loaded.enrichment);
   const arch = normalizeArch(hw.arch);
-  const tier = findClosestTier(detected.provider, cpus, arch);
+  const os = normalizeOs(hw.os_family);
+  const tier = findClosestTier(detected.provider, cpus, arch, os);
   const cost = computeRunCostUsd(rc.job_duration_ms, detected.provider, tier, customRatePerMin);
   const skuProfile = resolveCpuSku(hw);
 

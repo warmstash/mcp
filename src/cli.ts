@@ -105,10 +105,8 @@ function preloadReports(store: ReportStore, paths: string[]): void {
 }
 
 async function runHttp(store: ReportStore, port: number, cacheDir?: string): Promise<void> {
-  const { server } = createXrayMcpServer({ store, defaultCacheDir: cacheDir });
   const sessions = new Map<string, StreamableHTTPServerTransport>();
 
-  // Keep a single stateless-friendly transport or per-session transport.
   // Creating a fresh McpServer per initialized session cleanly handles multiple sequential HTTP clients.
   const httpServer = http.createServer(async (req, res) => {
     try {
@@ -156,9 +154,6 @@ async function runHttp(store: ReportStore, port: number, cacheDir?: string): Pro
       }
     }
   });
-
-  // Dispose unused default server reference.
-  void server;
 
   await new Promise<void>((resolve) => {
     httpServer.listen(port, "127.0.0.1", () => resolve());

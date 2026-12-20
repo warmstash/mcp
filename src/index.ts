@@ -20,4 +20,5 @@ export {
   detectProviderFromReport,
   computeRunCostUsd,
   findClosestTier,
+  normalizeOs,
 } from "./analysis/provider-catalog.js";

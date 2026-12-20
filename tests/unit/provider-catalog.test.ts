@@ -5,6 +5,7 @@ import {
   computeRunCostUsd,
   detectProviderFromReport,
   findClosestTier,
+  normalizeOs,
 } from "../../src/analysis/provider-catalog.js";
 import { parseXrayReport } from "../../src/schema/xray.js";
 
@@ -77,6 +78,19 @@ describe("provider catalog, detection, billing, and SKU resolution", () => {
     // Custom rate override works.
     const custom = computeRunCostUsd(120_000, "self-hosted", bs4, 0.005);
     assert.equal(custom.costUsd, 0.01);
+
+    // OS-aware pricing matches macOS and Windows rates instead of Linux rates.
+    const macTier = findClosestTier("github-hosted", 3, "arm64", normalizeOs("darwin"));
+    assert.equal(macTier.os, "macos");
+    assert.equal(macTier.ratePerMinUsd, 0.062);
+
+    const win2 = findClosestTier("github-hosted", 2, "x86_64", normalizeOs("windows"));
+    assert.equal(win2.os, "windows");
+    assert.equal(win2.ratePerMinUsd, 0.010);
+
+    const win4 = findClosestTier("github-hosted", 4, "x86_64", normalizeOs("windows"));
+    assert.equal(win4.os, "windows");
+    assert.equal(win4.ratePerMinUsd, 0.022);
   });
 
   it("resolves CPU SKUs and computes relative throughput ratio", () => {
