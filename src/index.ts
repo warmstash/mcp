@@ -1,4 +1,9 @@
-export { createXrayMcpServer, SERVER_NAME, SERVER_VERSION } from "./server.js";
+export {
+  createWarmstashMcpServer,
+  createXrayMcpServer,
+  SERVER_NAME,
+  SERVER_VERSION,
+} from "./server.js";
 export { ReportStore, isReportFailed } from "./ingest/store.js";
 export { loadReportsFromPath, loadReportFromInlineJson } from "./ingest/loader.js";
 export { fetchGithubXrayReports } from "./ingest/github.js";
@@ -22,3 +27,23 @@ export {
   findClosestTier,
   normalizeOs,
 } from "./analysis/provider-catalog.js";
+export {
+  ALL_INSTALL_CLIENTS,
+  INSTALL_SERVER_KEY,
+  NPM_PACKAGE_NAME,
+  detectInstalledClients,
+  installMcpConfigs,
+  renderCodexTomlSection,
+  upsertCodexTomlSection,
+  removeCodexTomlSection,
+} from "./install.js";
+export type {
+  InstallActionStatus,
+  InstallClientFileResult,
+  InstallClientId,
+  InstallClientResult,
+  InstallOptions,
+  InstallResult,
+  InstallScope,
+  InstallServerCommand,
+} from "./install.js";

@@ -1,5 +1,5 @@
 export function formatToolResponse(title: string, bullets: string[], data: unknown) {
-  const md = [`## ${title}`, "", ...bullets.map((b) => `- ${b}`), "", "```json", JSON.stringify(data, null, 2), "```"].join("\n");
+  const md = [`## ${title}`, "", ...bullets.map((b) => `- ${b}`), "", "```json", JSON.stringify(data), "```"].join("\n");
   return {
     content: [{ type: "text" as const, text: md }],
     structuredContent:

@@ -1,0 +1,31 @@
+{
+  "name": "warmstash",
+  "version": "0.1.0",
+  "description": "Local MCP server for WarmStash CI forensics, runner comparison, rightsizing, and cache ROI.",
+  "contextFileName": "GEMINI.md",
+  "skills": [
+    "skills/xray-ci-forensics"
+  ],
+  "mcpServers": {
+    "warmstash": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@warmstash/mcp"
+      ]
+    }
+  },
+  "settings": [
+    {
+      "name": "GitHub Token",
+      "description": "Optional read-only token for fetch_github_xray_reports (falls back to gh auth token).",
+      "envVar": "GITHUB_TOKEN",
+      "sensitive": true
+    },
+    {
+      "name": "X-Ray Reports Path",
+      "description": "Optional default local file or directory path of X-Ray reports to preload.",
+      "envVar": "WARMSTASH_MCP_REPORTS"
+    }
+  ]
+}

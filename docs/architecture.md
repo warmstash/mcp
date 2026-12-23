@@ -1,8 +1,8 @@
-# Architecture (`@warmstash/xray-mcp`)
+# Architecture (`@warmstash/mcp`)
 
 ## Overview
 
-`@warmstash/xray-mcp` is a pure TypeScript (ESM, strict mode) MCP server built on `@modelcontextprotocol/sdk` and `zod` with **zero additional runtime dependencies** (built-in `node:zlib`, `node:http`, `node:fs`, `node:crypto`, and native `fetch`).
+`@warmstash/mcp` is a pure TypeScript (ESM, strict mode) MCP server built on `@modelcontextprotocol/sdk` and `zod` with **zero additional runtime dependencies** (built-in `node:zlib`, `node:http`, `node:fs`, `node:crypto`, and native `fetch`).
 
 ```text
 src/
@@ -39,4 +39,4 @@ Companion branch `feat/runner-provider-support` in `warmstash/xray` adds additiv
 2. **Stdio E2E (`tests/e2e/mcp-stdio.e2e.test.ts`):** Real compiled `dist/cli.js` over stdio verifying all 12 tools, 4 resources, 4 prompts, and error resilience.
 3. **Streamable HTTP E2E (`tests/e2e/mcp-http.e2e.test.ts`):** Real `dist/cli.js --http 0` verifying `/healthz`, `/mcp`, tools, resources, and clean `SIGTERM` shutdown.
 4. **GitHub Ingestion E2E (`tests/e2e/github-ingest.e2e.test.ts`):** Mock GitHub REST API serving real PKZIP artifacts and Jobs API metadata, verifying enrichment, disk cache hits, and cross-provider comparison.
-5. **Live `xray` Binary E2E (`tests/e2e/xray-binary-live.e2e.test.ts`):** Spawns the real compiled Rust `xray` binary against a live CPU+disk workload, then analyzes the generated `xray-report.json` through the real `xray-mcp` stdio server.
+5. **Live `xray` Binary E2E (`tests/e2e/xray-binary-live.e2e.test.ts`):** Spawns the real compiled Rust `xray` binary against a live CPU+disk workload, then analyzes the generated `xray-report.json` through the real `warmstash-mcp` stdio server.

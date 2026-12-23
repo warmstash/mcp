@@ -1,0 +1,12 @@
+{
+  "name": "warmstash",
+  "author": {
+    "name": "WarmStash",
+    "url": "https://warmstash.com/"
+  },
+  "homepage": "https://warmstash.com/mcp/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/warmstash/mcp"
+  }
+}

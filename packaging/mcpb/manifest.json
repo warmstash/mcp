@@ -1,0 +1,55 @@
+{
+  "manifest_version": "0.2",
+  "name": "warmstash-mcp",
+  "display_name": "WarmStash",
+  "version": "0.1.0",
+  "description": "Local MCP server for WarmStash CI forensics, runner comparison, rightsizing, and cache ROI.",
+  "author": {
+    "name": "WarmStash",
+    "url": "https://warmstash.com/"
+  },
+  "homepage": "https://warmstash.com/mcp/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/warmstash/mcp"
+  },
+  "server": {
+    "type": "node",
+    "entry_point": "server/cli.mjs",
+    "mcp_config": {
+      "command": "node",
+      "args": [
+        "${__dirname}/server/cli.mjs"
+      ],
+      "env": {
+        "GITHUB_TOKEN": "${user_config.github_token}",
+        "WARMSTASH_MCP_REPORTS": "${user_config.reports_dir}"
+      }
+    }
+  },
+  "user_config": {
+    "github_token": {
+      "type": "string",
+      "title": "GitHub Token (optional)",
+      "description": "Read-only token for fetch_github_xray_reports (falls back to gh auth token).",
+      "sensitive": true,
+      "required": false
+    },
+    "reports_dir": {
+      "type": "string",
+      "title": "X-Ray Reports Path (optional)",
+      "description": "Local .json, .zip, or directory path to preload automatically.",
+      "required": false
+    }
+  },
+  "compatibility": {
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ],
+    "runtimes": {
+      "node": ">=20.0.0"
+    }
+  }
+}

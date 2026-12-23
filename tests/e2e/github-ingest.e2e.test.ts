@@ -10,7 +10,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { buildTestZip } from "../helpers/zip-builder.js";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const CLI_PATH = path.join(REPO_ROOT, "dist", "cli.js");
+const CLI_PATH = path.join(REPO_ROOT, "dist", "cli.mjs");
 const FIXTURES_DIR = path.join(REPO_ROOT, "tests", "fixtures");
 
 describe("GitHub artifact ingestion E2E", () => {
@@ -83,14 +83,14 @@ describe("GitHub artifact ingestion E2E", () => {
     const addr = server.address();
     if (!addr || typeof addr === "string") throw new Error("unexpected address");
     const apiBaseUrl = `http://127.0.0.1:${addr.port}`;
-    const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "xray-mcp-gh-cache-"));
+    const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "warmstash-mcp-gh-cache-"));
 
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [CLI_PATH, "--cache-dir", cacheDir],
       stderr: "pipe",
     });
-    const client = new Client({ name: "xray-mcp-e2e-gh", version: "1.0.0" });
+    const client = new Client({ name: "warmstash-mcp-e2e-gh", version: "1.0.0" });
     await client.connect(transport);
 
     try {

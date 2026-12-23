@@ -23,7 +23,7 @@ import {
   PhaseBucketSchema,
 } from "./schema/xray.js";
 
-export const SERVER_NAME = "warmstash-xray-mcp";
+export const SERVER_NAME = "warmstash-mcp";
 export const SERVER_VERSION = "0.1.0";
 
 export interface CreateServerOptions {
@@ -31,14 +31,30 @@ export interface CreateServerOptions {
   defaultCacheDir?: string;
 }
 
-export function createXrayMcpServer(options: CreateServerOptions = {}) {
+export function createWarmstashMcpServer(options: CreateServerOptions = {}) {
   const store = options.store ?? new ReportStore();
   const defaultCacheDir = options.defaultCacheDir ?? resolveDefaultCacheDir();
 
   const server = new McpServer(
     {
       name: SERVER_NAME,
+      title: "WarmStash",
       version: SERVER_VERSION,
+      description:
+        "Local MCP server for WarmStash CI forensics, runner comparison, rightsizing, and cache ROI.",
+      websiteUrl: "https://warmstash.com/mcp/",
+      icons: [
+        {
+          src: "https://warmstash.com/logo/warmstash-mark.svg",
+          mimeType: "image/svg+xml",
+          theme: "light",
+        },
+        {
+          src: "https://warmstash.com/logo/warmstash-mark-dark.svg",
+          mimeType: "image/svg+xml",
+          theme: "dark",
+        },
+      ],
     },
     {
       instructions:
@@ -80,9 +96,16 @@ export function createXrayMcpServer(options: CreateServerOptions = {}) {
       title: "Load X-Ray Reports",
       description:
         "Load one or more xray-report.json files, GitHub artifact .zip files, directories, or inline JSON payloads into the session store.",
+      annotations: {
+        title: "Load X-Ray Reports",
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       inputSchema: {
         path: z.string().optional().describe("Local file path (.json or .zip) or directory to scan recursively."),
-        inlineJson: z.union([z.string(), z.record(z.unknown())]).optional().describe("Raw xray-report.json string or parsed object."),
+        inlineJson: z.string().optional().describe("Raw xray-report.json string payload."),
         alias: z.string().optional().describe("Optional short alias when loading a single report."),
       },
     },
@@ -149,6 +172,13 @@ export function createXrayMcpServer(options: CreateServerOptions = {}) {
       title: "Fetch GitHub X-Ray Reports",
       description:
         "Download X-Ray report artifacts from GitHub Actions runs, enrich them with Jobs API runner labels/group/queue times, cache them locally, and load them into the store.",
+      annotations: {
+        title: "Fetch GitHub X-Ray Reports",
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: true,
+      },
       inputSchema: {
         repository: z.string().describe("GitHub repository in 'owner/repo' format."),
         workflow: z.string().optional().describe("Optional workflow name or path filter."),
@@ -221,6 +251,13 @@ export function createXrayMcpServer(options: CreateServerOptions = {}) {
       title: "List Loaded X-Ray Reports",
       description:
         "List and filter all X-Ray reports currently loaded in the MCP session store.",
+      annotations: {
+        title: "List Loaded X-Ray Reports",
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       inputSchema: {
         provider: z.string().optional(),
         repository: z.string().optional(),
@@ -257,6 +294,13 @@ export function createXrayMcpServer(options: CreateServerOptions = {}) {
       title: "Analyze Build Metadata",
       description:
         "Perform an in-depth dissection of one X-Ray report: hardware & CPU SKU profile, runner provider identity, storage topology, vital signs, Amdahl ceiling, workspace forensics, failure autopsy, findings, and collector self-overhead.",
+      annotations: {
+        title: "Analyze Build Metadata",
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       inputSchema: {
         reportId: z.string().describe("Report ID or alias from list_reports."),
         customRatePerMin: z.number().nonnegative().optional().describe("Optional custom $/min rate override for cost estimate."),
@@ -284,9 +328,16 @@ export function createXrayMcpServer(options: CreateServerOptions = {}) {
       title: "Analyze Build Steps",
       description:
         "Rank and filter steps in a build report, or pass stepQuery (index or name substring) for a full 1 Hz concurrency histogram, memory trajectory, tool rollups, process spans, and remediation advice.",
+      annotations: {
+        title: "Analyze Build Steps",
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       inputSchema: {
         reportId: z.string().describe("Report ID or alias."),
-        stepQuery: z.union([z.string(), z.number()]).optional().describe("Optional step index or name substring for deep drill-down."),
+        stepQuery: z.string().optional().describe("Optional 0-based step index as string (e.g. '2') or case-insensitive step name substring for deep drill-down."),
         bucket: PhaseBucketSchema.optional(),
         badge: BottleneckBadgeSchema.optional(),
         namePattern: z.string().optional(),
@@ -333,6 +384,13 @@ export function createXrayMcpServer(options: CreateServerOptions = {}) {
       title: "Analyze Machine Sizing (Smaller / Larger Runner)",
       description:
         "Simulate downsizing or upsizing runner vCPU/RAM tiers using 1 Hz concurrency traces, Amdahl scaling bounds, and hard OOM/disk safety gates.",
+      annotations: {
+        title: "Analyze Machine Sizing (Smaller / Larger Runner)",
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       inputSchema: {
         reportIds: z.array(z.string()).optional().describe("Report IDs to analyze (defaults to all loaded reports)."),
         targetProvider: z.string().optional().describe("Simulate sizes on a specific provider (defaults to current)."),
@@ -367,20 +425,41 @@ export function createXrayMcpServer(options: CreateServerOptions = {}) {
       title: "Compare GitHub Runner Providers",
       description:
         "Empirically compare loaded runs across providers/SKUs and/or project what-if cost & latency across GitHub-hosted, Blacksmith, Namespace, WarpBuild, Ubicloud, RunsOn, Depot, Tenki, plus staying on GitHub-hosted with WarmStash Cache. Generates a matrix bake-off YAML workflow.",
+      annotations: {
+        title: "Compare GitHub Runner Providers",
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       inputSchema: {
         reportIds: z.array(z.string()).optional().describe("Report IDs to compare (defaults to all loaded reports)."),
         providers: z.array(z.string()).optional().describe("Optional subset of provider IDs to model."),
         runsPerMonth: z.number().int().min(1).optional().default(500),
         targetVcpus: z.number().int().min(1).max(64).optional(),
         devHourlyRateUsd: z.number().nonnegative().optional(),
-        customRatesPerMin: z.record(z.number().nonnegative()).optional(),
+        customRatesPerMin: z
+          .array(
+            z.object({
+              provider: z.string().describe("Runner provider ID (e.g. github-hosted, blacksmith, namespace)."),
+              ratePerMin: z.number().nonnegative().describe("Negotiated USD per-minute rate."),
+            }),
+          )
+          .optional()
+          .describe("Optional negotiated per-provider $/min rate overrides."),
         includeBenchmarkWorkflow: z.boolean().optional().default(true),
       },
     },
     async (args) => {
       try {
         const reports = store.resolveMany(args.reportIds);
-        const result = compareRunnerProviders(reports, args);
+        const customRatesMap = args.customRatesPerMin
+          ? Object.fromEntries(args.customRatesPerMin.map((item) => [item.provider, item.ratePerMin]))
+          : undefined;
+        const result = compareRunnerProviders(reports, {
+          ...args,
+          customRatesPerMin: customRatesMap,
+        });
         return formatToolResponse(
           `Runner Provider Comparison (${result.mode})`,
           [result.summary, result.recommendation],
@@ -399,6 +478,13 @@ export function createXrayMcpServer(options: CreateServerOptions = {}) {
       title: "Compare Runs (SKU-Normalized Diff)",
       description:
         "Compare two individual reports or two cohorts (base vs head) with CPU SKU normalization, runner provider mismatch checks, root-cause attribution, step deltas, tool deltas, and finding changes.",
+      annotations: {
+        title: "Compare Runs (SKU-Normalized Diff)",
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       inputSchema: {
         baseIds: z.array(z.string()).min(1).describe("Baseline report ID(s)."),
         headIds: z.array(z.string()).min(1).describe("Head/candidate report ID(s)."),
@@ -430,6 +516,13 @@ export function createXrayMcpServer(options: CreateServerOptions = {}) {
       title: "Analyze Runner Fleet & Hardware Lottery",
       description:
         "Aggregate multiple X-Ray reports to quantify CPU SKU lottery variance, provider/kernel/storage distributions, steal/OOM/failure rates, and chronic bottleneck steps.",
+      annotations: {
+        title: "Analyze Runner Fleet & Hardware Lottery",
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       inputSchema: {
         reportIds: z.array(z.string()).optional(),
       },
@@ -459,6 +552,13 @@ export function createXrayMcpServer(options: CreateServerOptions = {}) {
       title: "Analyze Cache Forensics & WarmStash ROI",
       description:
         "Honestly evaluate cache bottlenecks (restore/save overhead, uncached tool dirs, mtime resets, disk unpack tax, 10 GB repo cap), compute Amdahl-bounded savings and WarmStash tier ROI, and emit ready-to-paste migration YAML & CLI commands.",
+      annotations: {
+        title: "Analyze Cache Forensics & WarmStash ROI",
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       inputSchema: {
         reportIds: z.array(z.string()).optional(),
         runsPerMonth: z.number().int().min(1).optional().default(500),
@@ -493,6 +593,13 @@ export function createXrayMcpServer(options: CreateServerOptions = {}) {
       title: "Generate Ranked Optimization Playbook",
       description:
         "Synthesize build telemetry, sizing simulations, provider comparisons, and cache forensics into a single deduplicated, impact-ranked optimization plan.",
+      annotations: {
+        title: "Generate Ranked Optimization Playbook",
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       inputSchema: {
         reportIds: z.array(z.string()).optional(),
         runsPerMonth: z.number().int().min(1).optional().default(500),
@@ -528,6 +635,13 @@ export function createXrayMcpServer(options: CreateServerOptions = {}) {
       title: "Get Runner Provider & CPU SKU Catalog",
       description:
         "Inspect the embedded catalog of GitHub Actions runner providers, pricing tiers, billing granularities, and relative CPU SKU profiles.",
+      annotations: {
+        title: "Get Runner Provider & CPU SKU Catalog",
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       inputSchema: {
         provider: z.string().optional(),
         includeDeprecated: z.boolean().optional().default(false),
@@ -741,3 +855,5 @@ export function createXrayMcpServer(options: CreateServerOptions = {}) {
 
   return { server, store };
 }
+
+export const createXrayMcpServer = createWarmstashMcpServer;

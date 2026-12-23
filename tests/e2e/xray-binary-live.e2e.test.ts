@@ -9,10 +9,10 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const CLI_PATH = path.join(REPO_ROOT, "dist", "cli.js");
+const CLI_PATH = path.join(REPO_ROOT, "dist", "cli.mjs");
 const XRAY_BIN = process.env["XRAY_BIN"] || "/home/ubuntu/projects/warmstash/xray/target/release/xray";
 
-describe("Live compiled xray binary -> xray-mcp E2E", () => {
+describe("Live compiled xray binary -> warmstash-mcp E2E", () => {
   it("records a real Linux workload with xray and analyzes it end-to-end through MCP", async (t) => {
     if (!fs.existsSync(XRAY_BIN)) {
       if (process.env["CI"]) {
@@ -86,13 +86,13 @@ describe("Live compiled xray binary -> xray-mcp E2E", () => {
       const cliSummary = JSON.parse(reportCliOut.trim()) as { runner_provider?: string };
       assert.equal(cliSummary.runner_provider, "blacksmith");
 
-      // Load live report into real compiled xray-mcp over stdio.
+      // Load live report into real compiled warmstash-mcp over stdio.
       const transport = new StdioClientTransport({
         command: process.execPath,
         args: [CLI_PATH, "--reports", outJson],
         stderr: "pipe",
       });
-      const client = new Client({ name: "xray-mcp-e2e-live-bin", version: "1.0.0" });
+      const client = new Client({ name: "warmstash-mcp-e2e-live-bin", version: "1.0.0" });
       await client.connect(transport);
 
       try {

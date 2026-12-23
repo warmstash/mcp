@@ -36,7 +36,7 @@ describe("zip extractor and report ingestion", () => {
   });
 
   it("loads all 10 JSON fixtures, skips non-xray JSON, and deduplicates cleanly", () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "xray-mcp-load-"));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "warmstash-mcp-load-"));
     try {
       const sampleJson = fs.readFileSync(path.join(FIXTURES_DIR, "ts-monorepo-gha-4c.json"));
       const zipPath = path.join(tmp, "artifact.zip");

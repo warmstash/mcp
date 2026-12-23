@@ -1,0 +1,243 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Run npm and MCP Registry publish with dry-run checks only
+        required: false
+        default: true
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: warmstash-mcp-release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify Checks, Manifests, Bundle & MCPB
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify manifest version consistency
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          node <<'EOF'
+          const fs = require("node:fs");
+          const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+          const srv = JSON.parse(fs.readFileSync("server.json", "utf8"));
+          const claude = JSON.parse(fs.readFileSync(".claude-plugin/plugin.json", "utf8"));
+          const gemini = JSON.parse(fs.readFileSync("gemini-extension.json", "utf8"));
+          const mcpb = JSON.parse(fs.readFileSync("packaging/mcpb/manifest.json", "utf8"));
+          const tsMatch = fs.readFileSync("src/server.ts", "utf8").match(/export const SERVER_VERSION = "([^"]+)";/);
+          if (!tsMatch) throw new Error("Missing SERVER_VERSION in src/server.ts");
+          const versions = {
+            "package.json": pkg.version,
+            "src/server.ts": tsMatch[1],
+            "server.json": srv.version,
+            "server.json.packages[0]": srv.packages?.[0]?.version,
+            ".claude-plugin/plugin.json": claude.version,
+            "gemini-extension.json": gemini.version,
+            "packaging/mcpb/manifest.json": mcpb.version,
+          };
+          for (const [label, v] of Object.entries(versions)) {
+            if (v !== pkg.version) throw new Error(`Version mismatch in ${label}: ${v} != ${pkg.version}`);
+          }
+          if (pkg.mcpName !== srv.name) {
+            throw new Error(`mcpName mismatch: ${pkg.mcpName} != ${srv.name}`);
+          }
+          if (process.env.REF_TYPE === "tag" && process.env.REF_NAME !== `v${pkg.version}`) {
+            throw new Error(`Tag mismatch: ${process.env.REF_NAME} != v${pkg.version}`);
+          }
+          console.log(`All manifest versions aligned at ${pkg.version}`);
+          EOF
+
+      - name: Run full verification suite
+        run: npm run check
+
+      - name: Build MCPB desktop extension archive
+        run: npm run pack:mcpb
+
+      - name: Verify npm package contents
+        run: npm pack --dry-run
+
+  publish-npm:
+    name: Publish @warmstash/mcp to npm
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Install dependencies and build bundle
+        run: |
+          npm ci
+          npm run build
+          rm -f dist/warmstash-mcp.mcpb
+
+      - name: Publish package to npm
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          IS_PRIVATE="$(node -p 'Boolean(require("./package.json").private)')"
+          PKG_NAME="$(node -p 'require("./package.json").name')"
+          PKG_VERSION="$(node -p 'require("./package.json").version')"
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            if [[ "$REF_TYPE" != "tag" || "$REF_NAME" != "v${PKG_VERSION}" ]]; then
+              echo "Refusing push publish: ref_type=${REF_TYPE}, ref_name=${REF_NAME}, expected=v${PKG_VERSION}" >&2
+              exit 1
+            fi
+          elif [[ "$EVENT_NAME" == "workflow_dispatch" && "$DRY_RUN" != "true" ]]; then
+            if [[ "$REF" != "refs/heads/main" ]]; then
+              echo "Refusing live workflow_dispatch publish from ref=${REF}" >&2
+              exit 1
+            fi
+          fi
+          if npm view "${PKG_NAME}@${PKG_VERSION}" version >/dev/null 2>&1; then
+            echo "${PKG_NAME}@${PKG_VERSION} is already published on npm; skipping npm publish."
+            exit 0
+          fi
+          if [[ "$DRY_RUN" == "true" ]]; then
+            npm publish --ignore-scripts --dry-run --provenance --access public || npm pack --dry-run
+          else
+            if [[ "$IS_PRIVATE" == "true" ]]; then
+              echo "Refusing live publish: package.json still has \"private\": true. Update LICENSE and remove \"private\" first." >&2
+              exit 1
+            fi
+            npm publish --ignore-scripts --provenance --access public
+          fi
+
+  publish-mcp-registry:
+    name: Validate & Publish to Official MCP Registry
+    needs: publish-npm
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+
+      - name: Download and verify mcp-publisher
+        env:
+          MCP_PUBLISHER_VERSION: "v1.8.41"
+        run: |
+          set -euo pipefail
+          archive="mcp-publisher_linux_amd64.tar.gz"
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          mkdir -p "$RUNNER_TEMP/mcp-publisher"
+          curl -fsSL "$base_url/$archive" -o "$RUNNER_TEMP/$archive"
+          curl -fsSL "$base_url/$archive.sigstore.json" -o "$RUNNER_TEMP/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$RUNNER_TEMP/$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$RUNNER_TEMP/$archive"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/mcp-publisher" mcp-publisher
+          chmod +x "$RUNNER_TEMP/mcp-publisher/mcp-publisher"
+          rm -f "$RUNNER_TEMP/$archive" "$RUNNER_TEMP/$archive.sigstore.json"
+          echo "$RUNNER_TEMP/mcp-publisher" >> "$GITHUB_PATH"
+
+      - name: Wait for npm package in server.json
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        timeout-minutes: 6
+        run: |
+          if [[ "$DRY_RUN" == "true" ]]; then
+            echo "Dry-run enabled; skipping npm wait."
+            exit 0
+          fi
+          node --input-type=module <<'JS'
+          import { readFileSync } from "node:fs";
+          import { setTimeout as sleep } from "node:timers/promises";
+
+          const { packages = [] } = JSON.parse(readFileSync("server.json", "utf8"));
+          const npm = "https://registry.npmjs.org";
+          const deadline = Date.now() + 5 * 60 * 1000;
+          for (const { registryType, identifier, version, registryBaseUrl } of packages) {
+            if (registryType !== "npm") continue;
+            if (registryBaseUrl && registryBaseUrl !== npm) throw new Error("Expected public npm");
+            if (!identifier || !version) throw new Error("Missing npm package name or version");
+            const url = `${npm}/${encodeURIComponent(identifier)}/${encodeURIComponent(version)}`;
+            console.log("Waiting for", url);
+            while (Date.now() < deadline) {
+              const res = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(10000) });
+              if (res.status === 404) {
+                await res.body?.cancel();
+                await sleep(10000);
+                continue;
+              }
+              if (!res.ok) throw new Error(`npm returned HTTP ${res.status}`);
+              const meta = await res.json();
+              if (meta.name !== identifier || meta.version !== version) {
+                throw new Error("Expected an exact npm release");
+              }
+              console.log(`Confirmed ${identifier}@${version} on npm.`);
+              break;
+            }
+            if (Date.now() >= deadline) {
+              throw new Error(`Timed out waiting for ${identifier}@${version} on npm`);
+            }
+          }
+          JS
+
+      - name: Validate and publish server.json
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          IS_PRIVATE="$(node -p 'Boolean(require("./package.json").private)')"
+          mcp-publisher validate
+          if [[ "$DRY_RUN" == "true" || "$IS_PRIVATE" == "true" ]]; then
+            echo "Dry-run or private package; skipping live mcp-publisher publish."
+            exit 0
+          fi
+          if [[ "$EVENT_NAME" == "push" || "$DRY_RUN" == "false" ]]; then
+            mcp-publisher login github-oidc
+            mcp-publisher publish
+          fi

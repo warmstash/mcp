@@ -6,8 +6,27 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const CLI_PATH = path.join(REPO_ROOT, "dist", "cli.js");
+const CLI_PATH = path.join(REPO_ROOT, "dist", "cli.mjs");
 const FIXTURES_DIR = path.join(REPO_ROOT, "tests", "fixtures");
+
+function assertStrictSchema(node: unknown, pointer: string): void {
+  if (!node || typeof node !== "object") return;
+  if (Array.isArray(node)) {
+    node.forEach((item, idx) => assertStrictSchema(item, `${pointer}[${idx}]`));
+    return;
+  }
+  const obj = node as Record<string, unknown>;
+  for (const forbidden of ["anyOf", "oneOf", "allOf"]) {
+    assert.equal(forbidden in obj, false, `Found ${forbidden} at ${pointer}`);
+  }
+  if ("additionalProperties" in obj && typeof obj["additionalProperties"] === "object") {
+    const ap = obj["additionalProperties"] as Record<string, unknown>;
+    assert.ok(Object.keys(ap).length > 0, `Found untyped additionalProperties: {} at ${pointer}`);
+  }
+  for (const [k, v] of Object.entries(obj)) {
+    assertStrictSchema(v, `${pointer}.${k}`);
+  }
+}
 
 function parseToolJson(result: Awaited<ReturnType<Client["callTool"]>>): Record<string, unknown> {
   if (result.structuredContent && typeof result.structuredContent === "object") {
@@ -28,7 +47,7 @@ describe("MCP stdio E2E", () => {
       args: [CLI_PATH],
       stderr: "pipe",
     });
-    const client = new Client({ name: "xray-mcp-e2e-stdio", version: "1.0.0" });
+    const client = new Client({ name: "warmstash-mcp-e2e-stdio", version: "1.0.0" });
     await client.connect(transport);
 
     try {
@@ -49,6 +68,16 @@ describe("MCP stdio E2E", () => {
         "load_xray_reports",
       ]);
 
+      // Every tool must expose explicit annotations and avoid union/open-record schemas.
+      for (const tool of toolsRes.tools) {
+        assert.ok(tool.annotations, `Missing annotations on tool ${tool.name}`);
+        assert.equal(typeof tool.annotations.readOnlyHint, "boolean", `${tool.name}.readOnlyHint`);
+        assert.equal(typeof tool.annotations.destructiveHint, "boolean", `${tool.name}.destructiveHint`);
+        assert.equal(typeof tool.annotations.idempotentHint, "boolean", `${tool.name}.idempotentHint`);
+        assert.equal(typeof tool.annotations.openWorldHint, "boolean", `${tool.name}.openWorldHint`);
+        assertStrictSchema(tool.inputSchema, `${tool.name}.inputSchema`);
+      }
+
       const resList = await client.listResources();
       assert.ok(resList.resources.some((r) => r.uri === "xray://reports"));
       assert.ok(resList.resources.some((r) => r.uri === "xray://catalog/providers"));
@@ -59,11 +88,17 @@ describe("MCP stdio E2E", () => {
       const pRes = await client.getPrompt({ name: "cache-roi-audit", arguments: { runsPerMonth: "800" } });
       assert.ok(pRes.messages.length >= 1);
 
-      // Load all fixtures via tool 1.
+      // Load all fixtures via tool 1, plus string inlineJson.
       const loadOut = parseToolJson(
         await client.callTool({ name: "load_xray_reports", arguments: { path: FIXTURES_DIR } }),
       );
       assert.equal(loadOut["totalInStore"], 10);
+      const fsMod = await import("node:fs");
+      const rawWebJson = fsMod.readFileSync(path.join(FIXTURES_DIR, "ts-monorepo-gha-4c.json"), "utf8");
+      const inlineOut = parseToolJson(
+        await client.callTool({ name: "load_xray_reports", arguments: { inlineJson: rawWebJson, alias: "inline-str" } }),
+      );
+      assert.equal(inlineOut["totalInStore"], 10);
 
       // List reports + filter.
       const listAll = parseToolJson(await client.callTool({ name: "list_reports", arguments: {} }));
@@ -109,6 +144,10 @@ describe("MCP stdio E2E", () => {
         await client.callTool({ name: "analyze_steps", arguments: { reportId: webRep.id, stepQuery: "ESLint" } }),
       );
       assert.equal((drillOut["step"] as Record<string, unknown>)["name"], "ESLint");
+      const drillByIdx = parseToolJson(
+        await client.callTool({ name: "analyze_steps", arguments: { reportId: webRep.id, stepQuery: "0" } }),
+      );
+      assert.equal((drillByIdx["step"] as Record<string, unknown>)["index"], 0);
 
       // analyze_machine_sizing (downsize + OOM gate).
       const downsizeOut = parseToolJson(
@@ -120,11 +159,15 @@ describe("MCP stdio E2E", () => {
       );
       assert.equal(oomSizing["verdict"], "UPGRADE_RAM_FOR_OOM_SAFETY");
 
-      // compare_runner_providers.
+      // compare_runner_providers (including array-form customRatesPerMin).
       const compOut = parseToolJson(
         await client.callTool({
           name: "compare_runner_providers",
-          arguments: { reportIds: [rustGha.id, rustBs.id, rustUb.id], runsPerMonth: 500 },
+          arguments: {
+            reportIds: [rustGha.id, rustBs.id, rustUb.id],
+            runsPerMonth: 500,
+            customRatesPerMin: [{ provider: "blacksmith", ratePerMin: 0.01 }],
+          },
         }),
       );
       assert.equal(compOut["mode"], "hybrid");

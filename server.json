@@ -1,0 +1,40 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.warmstash/mcp",
+  "title": "WarmStash",
+  "description": "Local MCP server for WarmStash CI forensics, runner comparison, rightsizing, and cache ROI.",
+  "websiteUrl": "https://warmstash.com/mcp/",
+  "repository": {
+    "url": "https://github.com/warmstash/mcp",
+    "source": "github"
+  },
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "@warmstash/mcp",
+      "version": "0.1.0",
+      "runtimeHint": "npx",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "GITHUB_TOKEN",
+          "description": "Optional read-only GitHub token for fetch_github_xray_reports (falls back to gh auth token).",
+          "isRequired": false,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
+          "name": "WARMSTASH_MCP_REPORTS",
+          "description": "Optional colon- or comma-separated local paths (.json, .zip, or directory) to preload on startup (also accepts XRAY_MCP_REPORTS).",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        }
+      ]
+    }
+  ]
+}

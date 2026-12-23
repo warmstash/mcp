@@ -73,9 +73,11 @@ interface RawJob {
 }
 
 export function resolveDefaultCacheDir(): string {
-  const fromEnv = process.env["XRAY_MCP_CACHE_DIR"]?.trim();
+  const fromEnv =
+    process.env["WARMSTASH_MCP_CACHE_DIR"]?.trim() ||
+    process.env["XRAY_MCP_CACHE_DIR"]?.trim();
   if (fromEnv) return path.resolve(fromEnv);
-  return path.join(os.homedir(), ".cache", "warmstash-xray-mcp", "reports");
+  return path.join(os.homedir(), ".cache", "warmstash-mcp", "reports");
 }
 
 function resolveGithubToken(explicit?: string): string | null {
@@ -127,7 +129,7 @@ async function fetchZipSafely(
     const headers: Record<string, string> = {
       Accept: "application/vnd.github+json",
       "X-GitHub-Api-Version": "2022-11-28",
-      "User-Agent": "warmstash-xray-mcp/0.1",
+      "User-Agent": "warmstash-mcp/0.1",
     };
     if (token && new URL(currentUrl).origin === targetOrigin) {
       headers["Authorization"] = `Bearer ${token}`;
@@ -221,7 +223,7 @@ export async function fetchGithubXrayReports(
   const headers: Record<string, string> = {
     Accept: "application/vnd.github+json",
     "X-GitHub-Api-Version": "2022-11-28",
-    "User-Agent": "warmstash-xray-mcp/0.1",
+    "User-Agent": "warmstash-mcp/0.1",
   };
   if (token) {
     headers["Authorization"] = `Bearer ${token}`;

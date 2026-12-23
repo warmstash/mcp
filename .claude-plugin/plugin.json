@@ -1,0 +1,23 @@
+{
+  "name": "warmstash",
+  "displayName": "WarmStash",
+  "version": "0.1.0",
+  "description": "Local MCP server for WarmStash CI forensics, runner comparison, rightsizing, and cache ROI.",
+  "author": {
+    "name": "WarmStash",
+    "url": "https://warmstash.com/"
+  },
+  "homepage": "https://warmstash.com/mcp/",
+  "repository": "https://github.com/warmstash/mcp",
+  "license": "Apache-2.0",
+  "keywords": [
+    "mcp",
+    "warmstash",
+    "xray",
+    "github-actions",
+    "ci-analytics",
+    "runner-comparison"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json"
+}

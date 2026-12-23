@@ -1,4 +1,5 @@
 import * as assert from "node:assert/strict";
+import * as http from "node:http";
 import { spawn } from "node:child_process";
 import * as path from "node:path";
 import { describe, it } from "node:test";
@@ -7,8 +8,29 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const CLI_PATH = path.join(REPO_ROOT, "dist", "cli.js");
+const CLI_PATH = path.join(REPO_ROOT, "dist", "cli.mjs");
 const FIXTURES_DIR = path.join(REPO_ROOT, "tests", "fixtures");
+
+function rawRequest(urlStr: string, method: string, headers: Record<string, string>): Promise<{ status: number; headers: http.IncomingHttpHeaders }> {
+  return new Promise((resolve, reject) => {
+    const u = new URL(urlStr);
+    const req = http.request(
+      {
+        hostname: u.hostname,
+        port: u.port,
+        path: u.pathname,
+        method,
+        headers,
+      },
+      (res) => {
+        res.resume();
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers }));
+      },
+    );
+    req.on("error", reject);
+    req.end();
+  });
+}
 
 describe("MCP Streamable HTTP E2E", () => {
   it("starts on ephemeral localhost port, serves /healthz and /mcp, and shuts down cleanly", async () => {
@@ -39,8 +61,17 @@ describe("MCP Streamable HTTP E2E", () => {
       assert.equal(health.ok, true);
       assert.equal(health.reports, 10);
 
+      // DNS rebinding & Origin protections.
+      const badHost = await rawRequest(mcpUrl, "POST", { Host: "evil.example.com" });
+      assert.equal(badHost.status, 403);
+      const badOrigin = await rawRequest(mcpUrl, "POST", { Origin: "https://evil.example.com" });
+      assert.equal(badOrigin.status, 403);
+      const preflight = await rawRequest(mcpUrl, "OPTIONS", { Origin: "http://127.0.0.1:5173" });
+      assert.equal(preflight.status, 204);
+      assert.equal(preflight.headers["access-control-allow-origin"], "http://127.0.0.1:5173");
+
       const transport = new StreamableHTTPClientTransport(new URL(mcpUrl));
-      const client = new Client({ name: "xray-mcp-e2e-http", version: "1.0.0" });
+      const client = new Client({ name: "warmstash-mcp-e2e-http", version: "1.0.0" });
       await client.connect(transport);
       try {
         const tools = await client.listTools();

@@ -1,6 +1,4 @@
-# `@warmstash/xray-mcp`
-
-> **Status:** Private / closed-source during active development. A permissive open-source release is planned once the API and telemetry schema stabilize.
+# `@warmstash/mcp`
 
 Model Context Protocol (MCP) server for deep analysis of [WarmStash X-Ray](https://github.com/warmstash/xray) CI flight-recorder reports (`xray-report.json`), multi-provider GitHub Actions runner comparisons, step-level bottleneck forensics, Amdahl-bounded machine rightsizing, and honest cache / [WarmStash](https://warmstash.com/) ROI analysis.
 
@@ -24,25 +22,143 @@ npm run check
 ### CLI Options
 
 ```bash
-warmstash-xray-mcp --reports ./xray-reports/        # pre-load local .json, .zip, or directory
-warmstash-xray-mcp --reports a.json --reports b.zip # repeatable
-warmstash-xray-mcp --http 3333                      # Streamable HTTP on http://127.0.0.1:3333/mcp
-warmstash-xray-mcp --cache-dir ~/.cache/xray-mcp    # override GitHub artifact cache dir
+warmstash-mcp --reports ./xray-reports/        # pre-load local .json, .zip, or directory
+warmstash-mcp --reports a.json --reports b.zip # repeatable
+warmstash-mcp --http 3333                      # Streamable HTTP on http://127.0.0.1:3333/mcp
+warmstash-mcp --cache-dir ~/.cache/warmstash-mcp # override GitHub artifact cache dir
 ```
 
-Environment variables: `XRAY_MCP_REPORTS`, `XRAY_MCP_CACHE_DIR`, `GITHUB_TOKEN` (or `GH_TOKEN` / `gh auth token` CLI fallback).
+Environment variables: `WARMSTASH_MCP_REPORTS` (fallback `XRAY_MCP_REPORTS`), `WARMSTASH_MCP_CACHE_DIR` (fallback `XRAY_MCP_CACHE_DIR`), `GITHUB_TOKEN` (or `GH_TOKEN` / `gh auth token` CLI fallback).
 
-## MCP Client Configuration
+## One-Click & Local Install
 
-### Claude Desktop / Cursor / Windsurf / VS Code / Antigravity (`stdio`)
+[![Install in Cursor](https://img.shields.io/badge/Cursor-Install_MCP-000000?style=flat-square&logo=cursor)](cursor://anysphere.cursor-deeplink/mcp/install?name=warmstash&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkB3YXJtc3Rhc2gvbWNwIl19)
+[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_MCP-007ACC?style=flat-square&logo=visualstudiocode)](vscode:mcp/install?%7B%22name%22%3A%22warmstash%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40warmstash%2Fmcp%22%5D%7D)
+
+### Built-In Multi-Agent Installer (recommended)
+
+Auto-detects installed agents (Antigravity, Claude Code, OpenAI Codex, Cursor, VS Code, Gemini CLI, Windsurf, Claude Desktop) and safely merges local `stdio` config without clobbering existing entries:
+
+```bash
+# User-scope install across detected agents (after public npm publish)
+npx -y @warmstash/mcp install
+
+# Project-scope team setup (.mcp.json, .vscode/mcp.json, .codex/config.toml, .agents/plugins/warmstash/)
+npx -y @warmstash/mcp install --project
+
+# Private-beta / local checkout install (points agents directly at dist/cli.mjs)
+node /absolute/path/to/mcp/dist/cli.mjs install --local
+```
+
+Supported flags: `--client <id|csv|all>`, `--scope <user|project>`, `--project`, `--local`, `--reports <path>` (repeatable), `--cwd <dir>`, `--dry-run`, `--uninstall`, `--json`.
+
+### Manual Setup by Agent / Provider
+
+#### Antigravity
+
+Project plugin (team-shared): `.agents/plugins/warmstash/` (or run `warmstash-mcp install --project --client antigravity`).
+Global config (`~/.gemini/config/mcp_config.json`):
 
 ```json
 {
   "mcpServers": {
-    "warmstash-xray": {
+    "warmstash": {
+      "command": "npx",
+      "args": ["-y", "@warmstash/mcp"]
+    }
+  }
+}
+```
+
+#### Claude Code (CLI, Marketplace, or `.mcp.json`)
+
+```bash
+# Standalone CLI install
+claude mcp add warmstash -- npx -y @warmstash/mcp
+
+# Or install the plugin + companion skill from this repo
+/plugin marketplace add warmstash/mcp
+/plugin install warmstash@warmstash
+```
+
+Project-scoped `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "warmstash": {
+      "command": "npx",
+      "args": ["-y", "@warmstash/mcp"]
+    }
+  }
+}
+```
+
+#### OpenAI Codex (CLI & IDE)
+
+```bash
+codex mcp add warmstash -- npx -y @warmstash/mcp
+```
+
+Or in `~/.codex/config.toml` / `.codex/config.toml`:
+
+```toml
+[mcp_servers.warmstash]
+command = "npx"
+args = ["-y", "@warmstash/mcp"]
+```
+
+#### Gemini CLI
+
+```bash
+gemini extensions install https://github.com/warmstash/mcp
+```
+
+#### Cursor (`.cursor/mcp.json` / `~/.cursor/mcp.json`) & Windsurf (`~/.codeium/windsurf/mcp_config.json`)
+
+```json
+{
+  "mcpServers": {
+    "warmstash": {
+      "command": "npx",
+      "args": ["-y", "@warmstash/mcp"],
+      "env": {
+        "GITHUB_TOKEN": "ghp_optional_read_only_actions_token"
+      }
+    }
+  }
+}
+```
+
+#### VS Code / GitHub Copilot (`.vscode/mcp.json`)
+
+Note that VS Code uses `"servers"` (not `"mcpServers"`) and `"type": "stdio"`:
+
+```json
+{
+  "servers": {
+    "warmstash": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@warmstash/mcp"]
+    }
+  }
+}
+```
+
+#### Claude Desktop (`.mcpb` bundle or JSON)
+
+Build a single-file desktop extension bundle with `npm run pack:mcpb` (`dist/warmstash-mcp.mcpb`), or add the `mcpServers` block above to `claude_desktop_config.json`.
+
+### Local Checkout / Beta Config (`stdio`)
+
+```json
+{
+  "mcpServers": {
+    "warmstash": {
       "command": "node",
       "args": [
-        "/absolute/path/to/xray-mcp/dist/cli.js",
+        "/absolute/path/to/mcp/dist/cli.mjs",
         "--reports",
         "/path/to/your/xray-reports"
       ],
@@ -54,11 +170,13 @@ Environment variables: `XRAY_MCP_REPORTS`, `XRAY_MCP_CACHE_DIR`, `GITHUB_TOKEN` 
 }
 ```
 
-### Claude Code
+### Public Release Checklist
 
-```bash
-claude mcp add warmstash-xray -- node /absolute/path/to/xray-mcp/dist/cli.js
-```
+`@warmstash/mcp` is licensed under **Apache-2.0**, configured with `"publishConfig": { "access": "public" }`, and pre-wired for npm Trusted Publishing and the Official MCP Registry (`io.github.warmstash/mcp` via `server.json` + `.github/workflows/release.yml`). Remaining steps to publish `v0.1.0`:
+
+1. Configure npm Trusted Publishing for `warmstash/mcp` -> `release.yml`.
+2. Make `warmstash/mcp` public on GitHub when ready (`gh repo edit warmstash/mcp --visibility public`).
+3. Commit/push your changes and push tag `v0.1.0`.
 
 ## Tools (12)
 
@@ -94,4 +212,4 @@ See [SECURITY.md](SECURITY.md). All analysis runs locally against sanitized `xra
 
 ## License
 
-Currently proprietary and closed-source — see [LICENSE](LICENSE).
+Apache-2.0 — see [LICENSE](LICENSE).

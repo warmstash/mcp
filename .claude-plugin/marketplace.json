@@ -1,0 +1,14 @@
+{
+  "name": "warmstash",
+  "owner": {
+    "name": "WarmStash",
+    "url": "https://warmstash.com/"
+  },
+  "plugins": [
+    {
+      "name": "warmstash",
+      "source": "./",
+      "description": "Local MCP server and CI forensics skill for analyzing WarmStash X-Ray GitHub Actions reports."
+    }
+  ]
+}

@@ -1,34 +1,46 @@
 {
-  "name": "@warmstash/xray-mcp",
+  "name": "@warmstash/mcp",
   "version": "0.1.0",
-  "private": true,
-  "description": "MCP server for deep WarmStash X-Ray CI build analysis, multi-provider runner comparison, machine rightsizing, and cache ROI",
+  "mcpName": "io.github.warmstash/mcp",
+  "description": "Local MCP server for WarmStash CI build analysis, multi-provider runner comparison, machine rightsizing, and cache ROI",
   "author": {
     "name": "WarmStash",
     "url": "https://warmstash.com/"
   },
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "bin": {
-    "warmstash-xray-mcp": "dist/cli.js"
+    "warmstash-mcp": "dist/cli.mjs"
   },
   "files": [
     "dist",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "server.json",
+    "skills",
+    "rules",
+    "GEMINI.md",
+    "plugin.json",
+    "mcp_config.json",
+    "gemini-extension.json",
+    ".mcp.json",
+    ".claude-plugin"
   ],
   "engines": {
     "node": ">=20.0.0"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/warmstash/xray-mcp.git"
+    "url": "git+https://github.com/warmstash/mcp.git"
   },
-  "homepage": "https://warmstash.com/",
+  "homepage": "https://warmstash.com/mcp/",
   "bugs": {
-    "url": "https://github.com/warmstash/xray-mcp/issues"
+    "url": "https://github.com/warmstash/mcp/issues"
   },
   "keywords": [
     "mcp",
@@ -47,12 +59,14 @@
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
+    "esbuild": "^0.28.2",
     "oxlint": "^1.97.0",
     "tsx": "^4.23.15",
     "typescript": "^5.8.3"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && node scripts/chmod-cli.mjs",
+    "build": "tsc -p tsconfig.json && node scripts/build.mjs",
+    "pack:mcpb": "npm run build && node scripts/pack-mcpb.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "oxlint -c .oxlintrc.json src tests scripts",
     "test": "node scripts/run-tests.mjs all",

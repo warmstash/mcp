@@ -3,9 +3,15 @@ import * as http from "node:http";
 import { randomUUID } from "node:crypto";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import {
+  ALL_INSTALL_CLIENTS,
+  installMcpConfigs,
+  type InstallClientId,
+  type InstallScope,
+} from "./install.js";
 import { loadReportsFromPath } from "./ingest/loader.js";
 import { ReportStore } from "./ingest/store.js";
-import { createXrayMcpServer, SERVER_NAME, SERVER_VERSION } from "./server.js";
+import { createWarmstashMcpServer, SERVER_NAME, SERVER_VERSION } from "./server.js";
 
 const USAGE = `
 ${SERVER_NAME} v${SERVER_VERSION}
@@ -13,20 +19,35 @@ MCP server for deep WarmStash X-Ray CI build analysis, runner provider compariso
 machine rightsizing, and cache ROI.
 
 Usage:
-  warmstash-xray-mcp [OPTIONS]
+  warmstash-mcp [OPTIONS]
+  warmstash-mcp install [INSTALL OPTIONS]
 
-Options:
+Server Options:
   --reports <PATH>     Pre-load xray-report.json, .zip artifact, or directory (repeatable)
   --cache-dir <DIR>    Override GitHub artifact local disk cache directory
   --http [PORT]        Serve Streamable HTTP on 127.0.0.1:PORT (default 3333; 0 = ephemeral)
   -h, --help           Print help
   -V, --version        Print version
 
+Install Options:
+  --client <ID|CSV|all>  Target client(s): ${ALL_INSTALL_CLIENTS.join(", ")} (repeatable)
+  --scope <user|project> Config scope (default: user)
+  --project              Alias for --scope project
+  --local                Point config at this local CLI binary instead of npx @warmstash/mcp
+  --reports <PATH>       Pass --reports <PATH> into installed server args (repeatable)
+  --cwd <DIR>            Project root directory for --scope project
+  --dry-run              Show planned changes without writing files
+  --uninstall            Remove warmstash from target client configs
+  --json                 Print machine-readable JSON output
+
 Environment:
-  XRAY_MCP_REPORTS     Colon- or comma-separated report paths to pre-load
-  XRAY_MCP_CACHE_DIR   Override GitHub artifact cache directory
-  GITHUB_TOKEN         Read-only token for fetch_github_xray_reports
+  WARMSTASH_MCP_REPORTS    Colon- or comma-separated report paths to pre-load (fallback: XRAY_MCP_REPORTS)
+  WARMSTASH_MCP_CACHE_DIR  Override GitHub artifact cache directory (fallback: XRAY_MCP_CACHE_DIR)
+  GITHUB_TOKEN             Read-only token for fetch_github_xray_reports
 `.trim();
+
+const LOCALHOST_HOST_RE = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
+const LOCALHOST_ORIGIN_RE = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
 
 interface ParsedArgs {
   help: boolean;
@@ -76,7 +97,9 @@ function parseArgs(argv: string[]): ParsedArgs {
     }
   }
 
-  const envReports = process.env["XRAY_MCP_REPORTS"]?.trim();
+  const envReports =
+    process.env["WARMSTASH_MCP_REPORTS"]?.trim() ||
+    process.env["XRAY_MCP_REPORTS"]?.trim();
   if (envReports) {
     for (const part of envReports.split(/[:,]/)) {
       const trimmed = part.trim();
@@ -104,12 +127,172 @@ function preloadReports(store: ReportStore, paths: string[]): void {
   }
 }
 
+function parseClientList(raw: string): InstallClientId[] {
+  const parts = raw
+    .split(",")
+    .map((p) => p.trim().toLowerCase())
+    .filter(Boolean);
+  if (parts.length === 0) {
+    throw new Error("Missing client ID in --client");
+  }
+  const out: InstallClientId[] = [];
+  for (const part of parts) {
+    if (part === "all") {
+      out.push(...ALL_INSTALL_CLIENTS);
+      continue;
+    }
+    if ((ALL_INSTALL_CLIENTS as readonly string[]).includes(part)) {
+      out.push(part as InstallClientId);
+    } else {
+      throw new Error(
+        `Unknown client "${part}". Supported: ${ALL_INSTALL_CLIENTS.join(", ")}, all`,
+      );
+    }
+  }
+  return out;
+}
+
+function runInstallCommand(argv: string[]): void {
+  let help = false;
+  let scope: InstallScope = "user";
+  let local = false;
+  let dryRun = false;
+  let uninstall = false;
+  let json = false;
+  let cwd: string | undefined;
+  const reportPaths: string[] = [];
+  const clientSet = new Set<InstallClientId>();
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i] ?? "";
+    if (arg === "-h" || arg === "--help") {
+      help = true;
+    } else if (arg === "--project") {
+      scope = "project";
+    } else if (arg === "--scope") {
+      const val = argv[++i];
+      if (val !== "user" && val !== "project") {
+        throw new Error(`Invalid --scope "${val ?? ""}" (expected user or project)`);
+      }
+      scope = val;
+    } else if (arg.startsWith("--scope=")) {
+      const val = arg.slice("--scope=".length);
+      if (val !== "user" && val !== "project") {
+        throw new Error(`Invalid --scope "${val}" (expected user or project)`);
+      }
+      scope = val;
+    } else if (arg === "--client") {
+      const val = argv[++i];
+      if (!val) throw new Error("Missing value for --client");
+      for (const c of parseClientList(val)) clientSet.add(c);
+    } else if (arg.startsWith("--client=")) {
+      for (const c of parseClientList(arg.slice("--client=".length))) clientSet.add(c);
+    } else if (arg === "--reports") {
+      const val = argv[++i];
+      if (!val) throw new Error("Missing value for --reports");
+      reportPaths.push(val);
+    } else if (arg.startsWith("--reports=")) {
+      reportPaths.push(arg.slice("--reports=".length));
+    } else if (arg === "--cwd") {
+      const val = argv[++i];
+      if (!val) throw new Error("Missing value for --cwd");
+      cwd = val;
+    } else if (arg.startsWith("--cwd=")) {
+      cwd = arg.slice("--cwd=".length);
+    } else if (arg === "--local") {
+      local = true;
+    } else if (arg === "--dry-run") {
+      dryRun = true;
+    } else if (arg === "--uninstall") {
+      uninstall = true;
+    } else if (arg === "--json") {
+      json = true;
+    } else {
+      throw new Error(`Unknown install option: ${arg}`);
+    }
+  }
+
+  if (help) {
+    process.stdout.write(`${USAGE}\n`);
+    return;
+  }
+
+  const res = installMcpConfigs({
+    scope,
+    local,
+    dryRun,
+    uninstall,
+    cwd,
+    reportPaths,
+    clients: clientSet.size > 0 ? [...clientSet] : undefined,
+  });
+
+  if (json) {
+    process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
+    if (res.results.some((r) => r.status === "error")) {
+      process.exitCode = 1;
+    }
+    return;
+  }
+
+  if (res.results.length === 0) {
+    process.stdout.write(
+      `No supported MCP clients detected in ${res.scope} scope. Pass --client <name> (e.g. antigravity, claude-code, codex, cursor, vscode, gemini-cli, windsurf, claude-desktop) or --client all.\n`,
+    );
+    return;
+  }
+
+  const modeLabel = res.uninstall ? "Uninstall" : res.dryRun ? "Dry-run install" : "Install";
+  process.stdout.write(`${modeLabel} (${res.scope} scope): ${res.command.command} ${res.command.args.join(" ")}\n`);
+  for (const r of res.results) {
+    const suffix = r.reason ? ` (${r.reason})` : "";
+    process.stdout.write(`  [${r.status}] ${r.client}${suffix}\n`);
+    for (const f of r.files) {
+      const fSuffix = f.reason ? ` (${f.reason})` : "";
+      process.stdout.write(`    - ${f.status}: ${f.path}${fSuffix}\n`);
+    }
+  }
+  if (res.results.some((r) => r.status === "error")) {
+    process.exitCode = 1;
+  }
+}
+
 async function runHttp(store: ReportStore, port: number, cacheDir?: string): Promise<void> {
   const sessions = new Map<string, StreamableHTTPServerTransport>();
 
   // Creating a fresh McpServer per initialized session cleanly handles multiple sequential HTTP clients.
   const httpServer = http.createServer(async (req, res) => {
     try {
+      const host = req.headers.host;
+      if (host !== undefined && !LOCALHOST_HOST_RE.test(host)) {
+        res.writeHead(403, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "Forbidden Host header (localhost only)" }));
+        return;
+      }
+
+      const origin = req.headers.origin;
+      if (origin !== undefined) {
+        if (!LOCALHOST_ORIGIN_RE.test(origin)) {
+          res.writeHead(403, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: "Forbidden Origin header (localhost only)" }));
+          return;
+        }
+        res.setHeader("Access-Control-Allow-Origin", origin);
+        res.setHeader("Vary", "Origin");
+        res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+        res.setHeader(
+          "Access-Control-Allow-Headers",
+          "Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version",
+        );
+        res.setHeader("Access-Control-Expose-Headers", "Mcp-Session-Id");
+      }
+
+      if (req.method === "OPTIONS") {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       if (url.pathname === "/healthz") {
         res.writeHead(200, { "content-type": "application/json" });
@@ -139,7 +322,7 @@ async function runHttp(store: ReportStore, port: number, cacheDir?: string): Pro
         transport.onclose = () => {
           if (transport.sessionId) sessions.delete(transport.sessionId);
         };
-        const sessionServer = createXrayMcpServer({ store, defaultCacheDir: cacheDir }).server;
+        const sessionServer = createWarmstashMcpServer({ store, defaultCacheDir: cacheDir }).server;
         await sessionServer.connect(transport);
         await transport.handleRequest(req, res);
         return;
@@ -175,7 +358,7 @@ async function runHttp(store: ReportStore, port: number, cacheDir?: string): Pro
 }
 
 async function runStdio(store: ReportStore, cacheDir?: string): Promise<void> {
-  const { server } = createXrayMcpServer({ store, defaultCacheDir: cacheDir });
+  const { server } = createWarmstashMcpServer({ store, defaultCacheDir: cacheDir });
   const transport = new StdioServerTransport();
   await server.connect(transport);
   process.stderr.write(`[${SERVER_NAME}] stdio server ready (${store.size} report(s) preloaded)\n`);
@@ -189,7 +372,13 @@ async function runStdio(store: ReportStore, cacheDir?: string): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  const args = parseArgs(process.argv.slice(2));
+  const rawArgv = process.argv.slice(2);
+  if (rawArgv[0] === "install") {
+    runInstallCommand(rawArgv.slice(1));
+    return;
+  }
+
+  const args = parseArgs(rawArgv);
   if (args.help) {
     process.stdout.write(`${USAGE}\n`);
     return;
