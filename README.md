@@ -24,11 +24,12 @@ npm run check
 ```bash
 warmstash-mcp --reports ./xray-reports/        # pre-load local .json, .zip, or directory
 warmstash-mcp --reports a.json --reports b.zip # repeatable
-warmstash-mcp --http 3333                      # Streamable HTTP on http://127.0.0.1:3333/mcp
+warmstash-mcp --http 3333                      # Streamable HTTP on http://127.0.0.1:3333/mcp (Bearer token printed to stderr)
+warmstash-mcp --http 3333 --http-token "$TOK" --allowed-origin http://127.0.0.1:5173
 warmstash-mcp --cache-dir ~/.cache/warmstash-mcp # override GitHub artifact cache dir
 ```
 
-Environment variables: `WARMSTASH_MCP_REPORTS` (fallback `XRAY_MCP_REPORTS`), `WARMSTASH_MCP_CACHE_DIR` (fallback `XRAY_MCP_CACHE_DIR`), `GITHUB_TOKEN` (or `GH_TOKEN` / `gh auth token` CLI fallback).
+Environment variables: `WARMSTASH_MCP_REPORTS` (fallback `XRAY_MCP_REPORTS`), `WARMSTASH_MCP_ALLOWED_DIRS`, `WARMSTASH_MCP_HTTP_TOKEN` (explicit Bearer token for `--http`, min 16 chars; auto-generated and printed to stderr when omitted), `WARMSTASH_MCP_ALLOWED_ORIGINS` (comma-separated exact localhost CORS origins allowed by `--http`; cross-origin requests are denied by default), `WARMSTASH_MCP_CACHE_DIR` (fallback `XRAY_MCP_CACHE_DIR`), `GITHUB_TOKEN` (or `GH_TOKEN` / `gh auth token` CLI fallback).
 
 ## One-Click & Local Install
 

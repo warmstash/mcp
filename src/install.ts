@@ -191,19 +191,51 @@ function assertNotSymlink(filePath: string): void {
 }
 
 function ensureSafeParentDirs(filePath: string): void {
-  const dir = path.dirname(filePath);
-  if (!fs.existsSync(dir)) return;
-  const lst = fs.lstatSync(dir);
-  if (lst.isSymbolicLink()) {
-    throw new Error(`Refusing to write inside symlinked directory: ${dir}`);
+  const resolved = path.resolve(filePath);
+  const root = path.parse(resolved).root;
+  let cur = path.dirname(resolved);
+  const ancestors: string[] = [];
+  while (cur && cur !== root) {
+    ancestors.push(cur);
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  for (const dir of ancestors.reverse()) {
+    try {
+      const lst = fs.lstatSync(dir);
+      if (lst.isSymbolicLink()) {
+        throw new Error(`Refusing to write inside symlinked directory: ${dir}`);
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+        break;
+      }
+      throw err;
+    }
   }
 }
 
 function writeFileAtomically(filePath: string, content: string): void {
   ensureSafeParentDirs(filePath);
   assertNotSymlink(filePath);
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, content, "utf8");
+  const dir = path.dirname(filePath);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmpPath = path.join(
+    dir,
+    `.${path.basename(filePath)}.tmp.${process.pid}.${Date.now()}`,
+  );
+  try {
+    fs.writeFileSync(tmpPath, content, { encoding: "utf8", flag: "wx", mode: 0o600 });
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    try {
+      fs.rmSync(tmpPath, { force: true });
+    } catch {
+      // ignore cleanup failure
+    }
+    throw err;
+  }
 }
 
 function readJsonObject(filePath: string): Record<string, unknown> | null {
@@ -736,9 +768,13 @@ export function installMcpConfigs(options: InstallOptions = {}): InstallResult {
             }
             if (!dryRun && fs.existsSync(pluginDir)) {
               try {
-                fs.rmSync(pluginDir, { recursive: true, force: false });
+                ensureSafeParentDirs(pluginJsonPath);
+                const st = fs.lstatSync(pluginDir);
+                if (!st.isSymbolicLink() && st.isDirectory()) {
+                  fs.rmSync(pluginDir, { recursive: true, force: false });
+                }
               } catch {
-                // leave non-empty or protected dirs intact
+                // leave non-empty, symlinked, or protected dirs intact
               }
             }
           } else {

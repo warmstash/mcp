@@ -11,7 +11,11 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..
 const CLI_PATH = path.join(REPO_ROOT, "dist", "cli.mjs");
 const FIXTURES_DIR = path.join(REPO_ROOT, "tests", "fixtures");
 
-function rawRequest(urlStr: string, method: string, headers: Record<string, string>): Promise<{ status: number; headers: http.IncomingHttpHeaders }> {
+function rawRequest(
+  urlStr: string,
+  method: string,
+  headers: Record<string, string>,
+): Promise<{ status: number; headers: http.IncomingHttpHeaders }> {
   return new Promise((resolve, reject) => {
     const u = new URL(urlStr);
     const req = http.request(
@@ -32,67 +36,144 @@ function rawRequest(urlStr: string, method: string, headers: Record<string, stri
   });
 }
 
+async function waitForServer(child: ReturnType<typeof spawn>, expectAutoToken: boolean): Promise<{ mcpUrl: string; token?: string }> {
+  return await new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error("Timed out waiting for HTTP server URL")), 5000);
+    let stderrBuf = "";
+    const check = () => {
+      const urlMatch = /listening on (http:\/\/127\.0\.0\.1:\d+\/mcp)/.exec(stderrBuf);
+      const tokenMatch = /auth token: ([0-9a-f]{64})/.exec(stderrBuf);
+      if (urlMatch?.[1] && (!expectAutoToken || tokenMatch?.[1])) {
+        clearTimeout(timeout);
+        resolve({ mcpUrl: urlMatch[1], token: tokenMatch?.[1] });
+      }
+    };
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderrBuf += chunk.toString("utf8");
+      check();
+    });
+    child.on("exit", (code) => {
+      clearTimeout(timeout);
+      reject(new Error(`Server exited early (${code}): ${stderrBuf}`));
+    });
+  });
+}
+
+async function stopServer(child: ReturnType<typeof spawn>): Promise<void> {
+  child.kill("SIGTERM");
+  await new Promise<void>((resolve) => {
+    child.once("exit", () => resolve());
+    setTimeout(resolve, 1000);
+  });
+}
+
 describe("MCP Streamable HTTP E2E", () => {
-  it("starts on ephemeral localhost port, serves /healthz and /mcp, and shuts down cleanly", async () => {
+  it("enforces Bearer auth, drops broad localhost CORS, hides /healthz count, and isolates session stores", async () => {
     const child = spawn(process.execPath, [CLI_PATH, "--http", "0", "--reports", FIXTURES_DIR], {
       stdio: ["ignore", "pipe", "pipe"],
     });
 
     try {
-      const mcpUrl = await new Promise<string>((resolve, reject) => {
-        const timeout = setTimeout(() => reject(new Error("Timed out waiting for HTTP server URL")), 5000);
-        let stderrBuf = "";
-        child.stderr.on("data", (chunk: Buffer) => {
-          stderrBuf += chunk.toString("utf8");
-          const m = /listening on (http:\/\/127\.0\.0\.1:\d+\/mcp)/.exec(stderrBuf);
-          if (m?.[1]) {
-            clearTimeout(timeout);
-            resolve(m[1]);
-          }
-        });
-        child.on("exit", (code) => {
-          clearTimeout(timeout);
-          reject(new Error(`Server exited early (${code}): ${stderrBuf}`));
-        });
-      });
+      const { mcpUrl, token } = await waitForServer(child, true);
+      assert.ok(token && /^[0-9a-f]{64}$/.test(token));
 
       const healthUrl = mcpUrl.replace("/mcp", "/healthz");
-      const health = (await (await fetch(healthUrl)).json()) as { ok: boolean; reports: number };
-      assert.equal(health.ok, true);
-      assert.equal(health.reports, 10);
+      const health = (await (await fetch(healthUrl)).json()) as Record<string, unknown>;
+      assert.equal(health["ok"], true);
+      assert.equal("reports" in health, false);
 
-      // DNS rebinding & Origin protections.
+      // DNS rebinding, default cross-origin denial, and mandatory Bearer auth.
       const badHost = await rawRequest(mcpUrl, "POST", { Host: "evil.example.com" });
       assert.equal(badHost.status, 403);
       const badOrigin = await rawRequest(mcpUrl, "POST", { Origin: "https://evil.example.com" });
       assert.equal(badOrigin.status, 403);
-      const preflight = await rawRequest(mcpUrl, "OPTIONS", { Origin: "http://127.0.0.1:5173" });
-      assert.equal(preflight.status, 204);
-      assert.equal(preflight.headers["access-control-allow-origin"], "http://127.0.0.1:5173");
+      const defaultLocalOrigin = await rawRequest(mcpUrl, "OPTIONS", { Origin: "http://127.0.0.1:5173" });
+      assert.equal(defaultLocalOrigin.status, 403);
 
-      const transport = new StreamableHTTPClientTransport(new URL(mcpUrl));
-      const client = new Client({ name: "warmstash-mcp-e2e-http", version: "1.0.0" });
-      await client.connect(transport);
+      const unauth = await rawRequest(mcpUrl, "POST", {});
+      assert.equal(unauth.status, 401);
+      assert.match(String(unauth.headers["www-authenticate"] ?? ""), /^Bearer\b/i);
+
+      const wrongAuth = await rawRequest(mcpUrl, "POST", { Authorization: "Bearer wrong-token-value-123456" });
+      assert.equal(wrongAuth.status, 401);
+
+      const authHeaders = { Authorization: `Bearer ${token}` };
+      const clientA = new Client({ name: "warmstash-mcp-e2e-a", version: "1.0.0" });
+      const clientB = new Client({ name: "warmstash-mcp-e2e-b", version: "1.0.0" });
+      const transportA = new StreamableHTTPClientTransport(new URL(mcpUrl), { requestInit: { headers: authHeaders } });
+      const transportB = new StreamableHTTPClientTransport(new URL(mcpUrl), { requestInit: { headers: authHeaders } });
+      await Promise.all([clientA.connect(transportA), clientB.connect(transportB)]);
+
       try {
-        const tools = await client.listTools();
+        const tools = await clientA.listTools();
         assert.equal(tools.tools.length, 12);
 
-        const fleetRes = await client.callTool({ name: "analyze_fleet", arguments: {} });
-        assert.ok(!fleetRes.isError);
-        const content = (fleetRes.structuredContent ?? {}) as Record<string, unknown>;
-        assert.equal(content["reportCount"], 10);
+        const fleetA0 = (await clientA.callTool({ name: "analyze_fleet", arguments: {} })).structuredContent as Record<string, unknown>;
+        const fleetB0 = (await clientB.callTool({ name: "analyze_fleet", arguments: {} })).structuredContent as Record<string, unknown>;
+        assert.equal(fleetA0["reportCount"], 10);
+        assert.equal(fleetB0["reportCount"], 10);
 
-        const catRes = await client.readResource({ uri: "xray://catalog/providers" });
+        // Mutate Session A store; Session B must remain isolated at 10 reports.
+        const loadRes = await clientA.callTool({
+          name: "load_xray_reports",
+          arguments: {
+            alias: "session-a-only",
+            inlineJson: JSON.stringify({
+              schema_version: "1.0",
+              run_context: { repository: "acme/iso", run_id: 999999, job_name: "isolated", job_duration_ms: 1000 },
+              hardware: { cpu_model: "Test", logical_cpus: 2, mem_total_mib: 4096 },
+            }),
+          },
+        });
+        assert.ok(!loadRes.isError);
+
+        const listA1 = (await clientA.callTool({ name: "list_reports", arguments: {} })).structuredContent as Record<string, unknown>;
+        const listB1 = (await clientB.callTool({ name: "list_reports", arguments: {} })).structuredContent as Record<string, unknown>;
+        assert.equal(listA1["totalInStore"], 11);
+        assert.equal(listB1["totalInStore"], 10);
+
+        const catRes = await clientB.readResource({ uri: "xray://catalog/providers" });
         assert.ok(catRes.contents[0]?.text?.includes("ubicloud"));
+      } finally {
+        await Promise.all([clientA.close(), clientB.close()]);
+      }
+    } finally {
+      await stopServer(child);
+    }
+  });
+
+  it("supports explicit --http-token and --allowed-origin exact localhost CORS allowlist", async () => {
+    const explicitToken = "explicit-test-token-0123456789abcdef";
+    const allowedOrigin = "http://127.0.0.1:5173";
+    const child = spawn(
+      process.execPath,
+      [CLI_PATH, "--http", "0", "--http-token", explicitToken, "--allowed-origin", allowedOrigin, "--reports", FIXTURES_DIR],
+      { stdio: ["ignore", "pipe", "pipe"] },
+    );
+
+    try {
+      const { mcpUrl } = await waitForServer(child, false);
+
+      const allowedPreflight = await rawRequest(mcpUrl, "OPTIONS", { Origin: allowedOrigin });
+      assert.equal(allowedPreflight.status, 204);
+      assert.equal(allowedPreflight.headers["access-control-allow-origin"], allowedOrigin);
+
+      const otherLocalPreflight = await rawRequest(mcpUrl, "OPTIONS", { Origin: "http://127.0.0.1:9999" });
+      assert.equal(otherLocalPreflight.status, 403);
+
+      const transport = new StreamableHTTPClientTransport(new URL(mcpUrl), {
+        requestInit: { headers: { Authorization: `Bearer ${explicitToken}` } },
+      });
+      const client = new Client({ name: "warmstash-mcp-e2e-explicit", version: "1.0.0" });
+      await client.connect(transport);
+      try {
+        const res = (await client.callTool({ name: "list_reports", arguments: {} })).structuredContent as Record<string, unknown>;
+        assert.equal(res["totalInStore"], 10);
       } finally {
         await client.close();
       }
     } finally {
-      child.kill("SIGTERM");
-      await new Promise<void>((resolve) => {
-        child.once("exit", () => resolve());
-        setTimeout(resolve, 1000);
-      });
+      await stopServer(child);
     }
   });
 });

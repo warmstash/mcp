@@ -29,11 +29,15 @@ export const SERVER_VERSION = "0.1.0";
 export interface CreateServerOptions {
   store?: ReportStore;
   defaultCacheDir?: string;
+  defaultApiBaseUrl?: string;
+  allowedDirs?: string[];
 }
 
 export function createWarmstashMcpServer(options: CreateServerOptions = {}) {
   const store = options.store ?? new ReportStore();
   const defaultCacheDir = options.defaultCacheDir ?? resolveDefaultCacheDir();
+  const defaultApiBaseUrl = options.defaultApiBaseUrl;
+  const allowedDirs = options.allowedDirs ?? [process.cwd(), defaultCacheDir];
 
   const server = new McpServer(
     {
@@ -104,8 +108,8 @@ export function createWarmstashMcpServer(options: CreateServerOptions = {}) {
         openWorldHint: false,
       },
       inputSchema: {
-        path: z.string().optional().describe("Local file path (.json or .zip) or directory to scan recursively."),
-        inlineJson: z.string().optional().describe("Raw xray-report.json string payload."),
+        path: z.string().optional().describe("Local file path (.json or .zip) or directory within allowed directories."),
+        inlineJson: z.string().max(10 * 1024 * 1024).optional().describe("Raw xray-report.json string payload (max 10 MiB)."),
         alias: z.string().optional().describe("Optional short alias when loading a single report."),
       },
     },
@@ -118,7 +122,7 @@ export function createWarmstashMcpServer(options: CreateServerOptions = {}) {
         const skipped: Array<{ source: string; reason: string }> = [];
 
         if (targetPath) {
-          const result = loadReportsFromPath(targetPath);
+          const result = loadReportsFromPath(targetPath, { allowedDirs });
           skipped.push(...result.skipped);
           for (const item of result.loaded) {
             const { entry, deduplicated } = store.add({
@@ -186,10 +190,7 @@ export function createWarmstashMcpServer(options: CreateServerOptions = {}) {
         event: z.string().optional().describe("Optional event filter (e.g. push, pull_request)."),
         runId: z.number().int().positive().optional().describe("Fetch a specific workflow run ID."),
         maxRuns: z.number().int().min(1).max(50).optional().default(10).describe("Maximum recent completed runs to inspect."),
-        artifactNamePattern: z.string().optional().describe("Case-insensitive regex to match artifact names (default: 'xray')."),
-        token: z.string().optional().describe("Optional GitHub token override (defaults to GITHUB_TOKEN, GH_TOKEN, or gh auth token)."),
-        apiBaseUrl: z.string().optional().describe("Optional GitHub API base URL (for GHES or mock servers)."),
-        cacheDir: z.string().optional().describe("Optional local disk cache directory."),
+        artifactNamePattern: z.string().max(128).optional().describe("Case-insensitive wildcard/substring pattern ('*', '?', '|' branches) to match artifact names (default: 'xray')."),
         useCache: z.boolean().optional().default(true).describe("Reuse cached artifact downloads when present."),
       },
     },
@@ -203,9 +204,8 @@ export function createWarmstashMcpServer(options: CreateServerOptions = {}) {
           runId: args.runId,
           maxRuns: args.maxRuns,
           artifactNamePattern: args.artifactNamePattern,
-          token: args.token,
-          apiBaseUrl: args.apiBaseUrl,
-          cacheDir: args.cacheDir ?? defaultCacheDir,
+          apiBaseUrl: defaultApiBaseUrl,
+          cacheDir: defaultCacheDir,
           useCache: args.useCache,
         });
         const loadedSummaries = res.reports.map((item) => {
@@ -340,7 +340,7 @@ export function createWarmstashMcpServer(options: CreateServerOptions = {}) {
         stepQuery: z.string().optional().describe("Optional 0-based step index as string (e.g. '2') or case-insensitive step name substring for deep drill-down."),
         bucket: PhaseBucketSchema.optional(),
         badge: BottleneckBadgeSchema.optional(),
-        namePattern: z.string().optional(),
+        namePattern: z.string().max(128).optional().describe("Case-insensitive wildcard/substring pattern ('*', '?', '|' branches)."),
         minDurationMs: z.number().nonnegative().optional(),
         includeSkipped: z.boolean().optional().default(false),
         sortBy: z

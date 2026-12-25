@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import * as http from "node:http";
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {
@@ -24,8 +24,12 @@ Usage:
 
 Server Options:
   --reports <PATH>     Pre-load xray-report.json, .zip artifact, or directory (repeatable)
+  --allowed-dir <DIR>  Allow load_xray_reports tool to read inside DIR (repeatable)
   --cache-dir <DIR>    Override GitHub artifact local disk cache directory
-  --http [PORT]        Serve Streamable HTTP on 127.0.0.1:PORT (default 3333; 0 = ephemeral)
+  --github-api-url <U> Override GitHub API base URL (https:// required; loopback http:// requires opt-in)
+  --http [PORT]        Serve Streamable HTTP on 127.0.0.1:PORT (default 3333; 0 = ephemeral; Bearer auth required)
+  --http-token <TOKEN> Explicit Bearer token for --http (min 16 chars; auto-generated & printed to stderr if omitted)
+  --allowed-origin <O> Allow exact localhost CORS Origin for --http (repeatable; cross-origin denied by default)
   -h, --help           Print help
   -V, --version        Print version
 
@@ -41,24 +45,65 @@ Install Options:
   --json                 Print machine-readable JSON output
 
 Environment:
-  WARMSTASH_MCP_REPORTS    Colon- or comma-separated report paths to pre-load (fallback: XRAY_MCP_REPORTS)
-  WARMSTASH_MCP_CACHE_DIR  Override GitHub artifact cache directory (fallback: XRAY_MCP_CACHE_DIR)
-  GITHUB_TOKEN             Read-only token for fetch_github_xray_reports
+  WARMSTASH_MCP_REPORTS         Colon- or comma-separated report paths to pre-load (fallback: XRAY_MCP_REPORTS)
+  WARMSTASH_MCP_ALLOWED_DIRS    Colon- or comma-separated directories load_xray_reports may read from
+  WARMSTASH_MCP_HTTP_TOKEN      Explicit Bearer token for --http (min 16 chars, no whitespace)
+  WARMSTASH_MCP_ALLOWED_ORIGINS Comma-separated exact localhost CORS origins allowed by --http
+  WARMSTASH_MCP_CACHE_DIR       Override GitHub artifact cache directory (fallback: XRAY_MCP_CACHE_DIR)
+  GITHUB_TOKEN                  Read-only token for fetch_github_xray_reports
 `.trim();
 
 const LOCALHOST_HOST_RE = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
 const LOCALHOST_ORIGIN_RE = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
+const MAX_HTTP_SESSIONS = 32;
+const MAX_HTTP_BODY_BYTES = 12 * 1024 * 1024;
+const MIN_HTTP_TOKEN_LEN = 16;
+
+function validateHttpToken(raw: string): string {
+  if (raw.length < MIN_HTTP_TOKEN_LEN || /\s/.test(raw)) {
+    throw new Error(`Invalid HTTP Bearer token: must be at least ${MIN_HTTP_TOKEN_LEN} characters with no whitespace`);
+  }
+  return raw;
+}
+
+function normalizeAllowedOrigin(raw: string): string {
+  const trimmed = raw.trim();
+  if (!LOCALHOST_ORIGIN_RE.test(trimmed)) {
+    throw new Error(`Invalid --allowed-origin "${trimmed}": must be an exact localhost origin (e.g. http://127.0.0.1:5173)`);
+  }
+  return trimmed.toLowerCase();
+}
+
+function isValidBearerToken(authHeader: string | undefined, expectedToken: string): boolean {
+  if (typeof authHeader !== "string") return false;
+  const match = /^Bearer\s+(\S+)$/i.exec(authHeader.trim());
+  const provided = match?.[1];
+  if (!provided) return false;
+  const a = createHash("sha256").update(provided, "utf8").digest();
+  const b = createHash("sha256").update(expectedToken, "utf8").digest();
+  return timingSafeEqual(a, b);
+}
 
 interface ParsedArgs {
   help: boolean;
   version: boolean;
   reportPaths: string[];
+  allowedDirs: string[];
+  allowedOrigins: string[];
   cacheDir?: string;
+  githubApiUrl?: string;
   httpPort?: number;
+  httpToken?: string;
 }
 
 function parseArgs(argv: string[]): ParsedArgs {
-  const result: ParsedArgs = { help: false, version: false, reportPaths: [] };
+  const result: ParsedArgs = {
+    help: false,
+    version: false,
+    reportPaths: [],
+    allowedDirs: [],
+    allowedOrigins: [],
+  };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] ?? "";
     if (arg === "-h" || arg === "--help") {
@@ -71,12 +116,24 @@ function parseArgs(argv: string[]): ParsedArgs {
       result.reportPaths.push(val);
     } else if (arg.startsWith("--reports=")) {
       result.reportPaths.push(arg.slice("--reports=".length));
+    } else if (arg === "--allowed-dir") {
+      const val = argv[++i];
+      if (!val) throw new Error("Missing value for --allowed-dir");
+      result.allowedDirs.push(val);
+    } else if (arg.startsWith("--allowed-dir=")) {
+      result.allowedDirs.push(arg.slice("--allowed-dir=".length));
     } else if (arg === "--cache-dir") {
       const val = argv[++i];
       if (!val) throw new Error("Missing value for --cache-dir");
       result.cacheDir = val;
     } else if (arg.startsWith("--cache-dir=")) {
       result.cacheDir = arg.slice("--cache-dir=".length);
+    } else if (arg === "--github-api-url") {
+      const val = argv[++i];
+      if (!val) throw new Error("Missing value for --github-api-url");
+      result.githubApiUrl = val;
+    } else if (arg.startsWith("--github-api-url=")) {
+      result.githubApiUrl = arg.slice("--github-api-url=".length);
     } else if (arg === "--http") {
       const next = argv[i + 1];
       if (next !== undefined && /^\d+$/.test(next)) {
@@ -92,6 +149,18 @@ function parseArgs(argv: string[]): ParsedArgs {
         throw new Error(`Invalid port for --http: "${raw}"`);
       }
       result.httpPort = parsed;
+    } else if (arg === "--http-token") {
+      const val = argv[++i];
+      if (!val) throw new Error("Missing value for --http-token");
+      result.httpToken = validateHttpToken(val);
+    } else if (arg.startsWith("--http-token=")) {
+      result.httpToken = validateHttpToken(arg.slice("--http-token=".length));
+    } else if (arg === "--allowed-origin") {
+      const val = argv[++i];
+      if (!val) throw new Error("Missing value for --allowed-origin");
+      result.allowedOrigins.push(normalizeAllowedOrigin(val));
+    } else if (arg.startsWith("--allowed-origin=")) {
+      result.allowedOrigins.push(normalizeAllowedOrigin(arg.slice("--allowed-origin=".length)));
     } else {
       throw new Error(`Unknown option: ${arg}`);
     }
@@ -104,6 +173,24 @@ function parseArgs(argv: string[]): ParsedArgs {
     for (const part of envReports.split(/[:,]/)) {
       const trimmed = part.trim();
       if (trimmed) result.reportPaths.push(trimmed);
+    }
+  }
+  const envAllowed = process.env["WARMSTASH_MCP_ALLOWED_DIRS"]?.trim();
+  if (envAllowed) {
+    for (const part of envAllowed.split(/[:,]/)) {
+      const trimmed = part.trim();
+      if (trimmed) result.allowedDirs.push(trimmed);
+    }
+  }
+  const envHttpToken = process.env["WARMSTASH_MCP_HTTP_TOKEN"]?.trim();
+  if (!result.httpToken && envHttpToken) {
+    result.httpToken = validateHttpToken(envHttpToken);
+  }
+  const envOrigins = process.env["WARMSTASH_MCP_ALLOWED_ORIGINS"]?.trim();
+  if (envOrigins) {
+    for (const part of envOrigins.split(",")) {
+      const trimmed = part.trim();
+      if (trimmed) result.allowedOrigins.push(normalizeAllowedOrigin(trimmed));
     }
   }
   return result;
@@ -257,10 +344,23 @@ function runInstallCommand(argv: string[]): void {
   }
 }
 
-async function runHttp(store: ReportStore, port: number, cacheDir?: string): Promise<void> {
-  const sessions = new Map<string, StreamableHTTPServerTransport>();
+async function runHttp(
+  baselineStore: ReportStore,
+  port: number,
+  options: {
+    cacheDir?: string;
+    githubApiUrl?: string;
+    allowedDirs?: string[];
+    httpToken?: string;
+    allowedOrigins: string[];
+  },
+): Promise<void> {
+  const autoGeneratedToken = !options.httpToken;
+  const httpToken = options.httpToken ?? randomBytes(32).toString("hex");
+  const allowedOriginSet = new Set(options.allowedOrigins.map((o) => o.toLowerCase()));
+  const sessions = new Map<string, { transport: StreamableHTTPServerTransport; store: ReportStore }>();
 
-  // Creating a fresh McpServer per initialized session cleanly handles multiple sequential HTTP clients.
+  // Each initialized HTTP session receives its own isolated ReportStore seeded with CLI-preloaded reports.
   const httpServer = http.createServer(async (req, res) => {
     try {
       const host = req.headers.host;
@@ -272,9 +372,13 @@ async function runHttp(store: ReportStore, port: number, cacheDir?: string): Pro
 
       const origin = req.headers.origin;
       if (origin !== undefined) {
-        if (!LOCALHOST_ORIGIN_RE.test(origin)) {
+        if (!allowedOriginSet.has(origin.toLowerCase())) {
           res.writeHead(403, { "content-type": "application/json" });
-          res.end(JSON.stringify({ error: "Forbidden Origin header (localhost only)" }));
+          res.end(
+            JSON.stringify({
+              error: "Forbidden Origin header (cross-origin requests disabled; pass --allowed-origin for explicit localhost origins)",
+            }),
+          );
           return;
         }
         res.setHeader("Access-Control-Allow-Origin", origin);
@@ -282,7 +386,7 @@ async function runHttp(store: ReportStore, port: number, cacheDir?: string): Pro
         res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
         res.setHeader(
           "Access-Control-Allow-Headers",
-          "Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version",
+          "Content-Type, Accept, Authorization, Mcp-Session-Id, Mcp-Protocol-Version",
         );
         res.setHeader("Access-Control-Expose-Headers", "Mcp-Session-Id");
       }
@@ -296,7 +400,7 @@ async function runHttp(store: ReportStore, port: number, cacheDir?: string): Pro
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       if (url.pathname === "/healthz") {
         res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ ok: true, name: SERVER_NAME, version: SERVER_VERSION, reports: store.size }));
+        res.end(JSON.stringify({ ok: true, name: SERVER_NAME, version: SERVER_VERSION }));
         return;
       }
       if (url.pathname !== "/mcp") {
@@ -305,24 +409,54 @@ async function runHttp(store: ReportStore, port: number, cacheDir?: string): Pro
         return;
       }
 
+      if (!isValidBearerToken(req.headers.authorization, httpToken)) {
+        res.writeHead(401, {
+          "content-type": "application/json",
+          "www-authenticate": 'Bearer realm="warmstash-mcp"',
+        });
+        res.end(JSON.stringify({ error: "Unauthorized: valid Bearer token required" }));
+        return;
+      }
+
+      const contentLengthHeader = req.headers["content-length"];
+      if (typeof contentLengthHeader === "string" && /^\d+$/.test(contentLengthHeader)) {
+        if (Number.parseInt(contentLengthHeader, 10) > MAX_HTTP_BODY_BYTES) {
+          res.writeHead(413, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: "Request body exceeds maximum allowed size" }));
+          return;
+        }
+      }
+
       const sessionId = req.headers["mcp-session-id"];
       const existing = typeof sessionId === "string" ? sessions.get(sessionId) : undefined;
       if (existing) {
-        await existing.handleRequest(req, res);
+        await existing.transport.handleRequest(req, res);
         return;
       }
 
       if (req.method === "POST") {
+        if (sessions.size >= MAX_HTTP_SESSIONS) {
+          res.writeHead(429, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: "Too many concurrent MCP HTTP sessions" }));
+          return;
+        }
+        const sessionStore = baselineStore.clone();
         const transport = new StreamableHTTPServerTransport({
           sessionIdGenerator: () => randomUUID(),
           onsessioninitialized: (sid) => {
-            sessions.set(sid, transport);
+            sessions.set(sid, { transport, store: sessionStore });
           },
         });
         transport.onclose = () => {
+          sessionStore.clear();
           if (transport.sessionId) sessions.delete(transport.sessionId);
         };
-        const sessionServer = createWarmstashMcpServer({ store, defaultCacheDir: cacheDir }).server;
+        const sessionServer = createWarmstashMcpServer({
+          store: sessionStore,
+          defaultCacheDir: options.cacheDir,
+          defaultApiBaseUrl: options.githubApiUrl,
+          allowedDirs: options.allowedDirs,
+        }).server;
         await sessionServer.connect(transport);
         await transport.handleRequest(req, res);
         return;
@@ -344,10 +478,14 @@ async function runHttp(store: ReportStore, port: number, cacheDir?: string): Pro
   const addr = httpServer.address();
   const actualPort = typeof addr === "object" && addr ? addr.port : port;
   process.stderr.write(`[${SERVER_NAME}] listening on http://127.0.0.1:${actualPort}/mcp\n`);
+  if (autoGeneratedToken) {
+    process.stderr.write(`[${SERVER_NAME}] auth token: ${httpToken}\n`);
+  }
 
   const shutdown = async () => {
-    for (const t of sessions.values()) {
-      await t.close().catch(() => {});
+    for (const s of sessions.values()) {
+      s.store.clear();
+      await s.transport.close().catch(() => {});
     }
     sessions.clear();
     await new Promise<void>((resolve) => httpServer.close(() => resolve()));
@@ -357,8 +495,18 @@ async function runHttp(store: ReportStore, port: number, cacheDir?: string): Pro
   process.on("SIGTERM", () => void shutdown());
 }
 
-async function runStdio(store: ReportStore, cacheDir?: string): Promise<void> {
-  const { server } = createWarmstashMcpServer({ store, defaultCacheDir: cacheDir });
+async function runStdio(
+  store: ReportStore,
+  cacheDir?: string,
+  githubApiUrl?: string,
+  allowedDirs?: string[],
+): Promise<void> {
+  const { server } = createWarmstashMcpServer({
+    store,
+    defaultCacheDir: cacheDir,
+    defaultApiBaseUrl: githubApiUrl,
+    allowedDirs,
+  });
   const transport = new StdioServerTransport();
   await server.connect(transport);
   process.stderr.write(`[${SERVER_NAME}] stdio server ready (${store.size} report(s) preloaded)\n`);
@@ -393,10 +541,23 @@ async function main(): Promise<void> {
     preloadReports(store, args.reportPaths);
   }
 
+  const effectiveAllowedDirs = [
+    process.cwd(),
+    ...(args.cacheDir ? [args.cacheDir] : []),
+    ...args.reportPaths,
+    ...args.allowedDirs,
+  ];
+
   if (args.httpPort !== undefined) {
-    await runHttp(store, args.httpPort, args.cacheDir);
+    await runHttp(store, args.httpPort, {
+      cacheDir: args.cacheDir,
+      githubApiUrl: args.githubApiUrl,
+      allowedDirs: effectiveAllowedDirs,
+      httpToken: args.httpToken,
+      allowedOrigins: args.allowedOrigins,
+    });
   } else {
-    await runStdio(store, args.cacheDir);
+    await runStdio(store, args.cacheDir, args.githubApiUrl, effectiveAllowedDirs);
   }
 }
 

@@ -87,7 +87,12 @@ describe("GitHub artifact ingestion E2E", () => {
 
     const transport = new StdioClientTransport({
       command: process.execPath,
-      args: [CLI_PATH, "--cache-dir", cacheDir],
+      args: [CLI_PATH, "--cache-dir", cacheDir, "--github-api-url", apiBaseUrl],
+      env: {
+        ...process.env,
+        GITHUB_TOKEN: "test_token",
+        WARMSTASH_MCP_ALLOW_INSECURE_HTTP: "1",
+      },
       stderr: "pipe",
     });
     const client = new Client({ name: "warmstash-mcp-e2e-gh", version: "1.0.0" });
@@ -96,7 +101,7 @@ describe("GitHub artifact ingestion E2E", () => {
     try {
       const first = (await client.callTool({
         name: "fetch_github_xray_reports",
-        arguments: { repository: "acme/desktop-app", apiBaseUrl, token: "test_token", maxRuns: 5 },
+        arguments: { repository: "acme/desktop-app", maxRuns: 5 },
       })).structuredContent as Record<string, unknown>;
       assert.equal(first["artifactsDownloaded"], 2);
       assert.equal(first["cacheHits"], 0);
@@ -108,7 +113,7 @@ describe("GitHub artifact ingestion E2E", () => {
       // Second fetch hits local disk cache cleanly.
       const second = (await client.callTool({
         name: "fetch_github_xray_reports",
-        arguments: { repository: "acme/desktop-app", apiBaseUrl, token: "test_token", maxRuns: 5 },
+        arguments: { repository: "acme/desktop-app", maxRuns: 5 },
       })).structuredContent as Record<string, unknown>;
       assert.equal(second["artifactsDownloaded"], 0);
       assert.equal(second["cacheHits"], 2);

@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process";
+import * as dns from "node:dns";
 import * as fs from "node:fs";
+import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
@@ -9,6 +11,221 @@ import {
   type XrayReport,
 } from "../schema/xray.js";
 import { extractZipEntries } from "./zip.js";
+
+const MAX_JSON_BYTES = 10 * 1024 * 1024;
+const MAX_ZIP_BYTES = 100 * 1024 * 1024;
+const MAX_REDIRECT_HOPS = 5;
+
+function parseIpv4(ip: string): [number, number, number, number] | null {
+  const parts = ip.split(".");
+  if (parts.length !== 4) return null;
+  const nums: number[] = [];
+  for (const p of parts) {
+    if (!/^\d{1,3}$/.test(p)) return null;
+    const n = Number.parseInt(p, 10);
+    if (n < 0 || n > 255) return null;
+    nums.push(n);
+  }
+  return [nums[0]!, nums[1]!, nums[2]!, nums[3]!];
+}
+
+export function isBlockedIp(rawIp: string): boolean {
+  const ip = rawIp.trim().toLowerCase().replace(/^\[|\]$/g, "").split("%")[0] ?? "";
+  if (!ip) return true;
+  if (ip === "::" || ip === "::1") return true;
+  // IPv4-mapped IPv6 addresses (e.g. ::ffff:127.0.0.1 or ::ffff:7f00:1)
+  if (ip.startsWith("::ffff:")) {
+    const rest = ip.slice("::ffff:".length);
+    if (rest.includes(".")) return isBlockedIp(rest);
+    const hexParts = rest.split(":");
+    if (hexParts.length === 2) {
+      const hi = Number.parseInt(hexParts[0] || "0", 16);
+      const lo = Number.parseInt(hexParts[1] || "0", 16);
+      if (Number.isFinite(hi) && Number.isFinite(lo)) {
+        return isBlockedIp(`${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`);
+      }
+    }
+    return true;
+  }
+  if (net.isIPv6(ip)) {
+    // fc00::/7 (ULA), fe80::/10 (link-local), ff00::/8 (multicast)
+    const firstHextet = Number.parseInt(ip.split(":")[0] || "0", 16);
+    if ((firstHextet & 0xfe00) === 0xfc00) return true;
+    if ((firstHextet & 0xffc0) === 0xfe80) return true;
+    if ((firstHextet & 0xff00) === 0xff00) return true;
+    return false;
+  }
+  const v4 = parseIpv4(ip);
+  if (!v4) return true;
+  const [a, b] = v4;
+  if (a === 0 || a === 10 || a === 127) return true; // 0/8, 10/8, 127/8
+  if (a === 169 && b === 254) return true; // link-local / cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16/12
+  if (a === 192 && b === 168) return true; // 192.168/16
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64/10
+  if (a >= 224) return true; // multicast/reserved
+  return false;
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  const h = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  return h === "localhost" || h === "127.0.0.1" || h === "::1";
+}
+
+export function compileSafePatternMatcher(rawPattern: string): (value: string) => boolean {
+  const trimmed = rawPattern.trim().slice(0, 128);
+  if (!trimmed) {
+    return () => true;
+  }
+  const branches = trimmed
+    .split("|")
+    .map((b) => b.trim())
+    .filter(Boolean)
+    .slice(0, 16);
+  if (branches.length === 0) {
+    return () => true;
+  }
+  // Convert each branch into a guaranteed linear-time literal/wildcard matcher (`*` and `?`).
+  const matchBranch = (branch: string, text: string): boolean => {
+    const p = branch.toLowerCase();
+    const s = text.toLowerCase();
+    if (!p.includes("*") && !p.includes("?")) {
+      return s.includes(p);
+    }
+    let pi = 0;
+    let si = 0;
+    let starIdx = -1;
+    let matchIdx = 0;
+    while (si < s.length) {
+      if (pi < p.length && (p[pi] === "?" || p[pi] === s[si])) {
+        pi += 1;
+        si += 1;
+      } else if (pi < p.length && p[pi] === "*") {
+        starIdx = pi;
+        matchIdx = si;
+        pi += 1;
+      } else if (starIdx !== -1) {
+        pi = starIdx + 1;
+        matchIdx += 1;
+        si = matchIdx;
+      } else {
+        return false;
+      }
+    }
+    while (pi < p.length && p[pi] === "*") {
+      pi += 1;
+    }
+    return pi === p.length;
+  };
+  return (value: string) => branches.some((b) => matchBranch(b, value));
+}
+
+export async function validateRemoteUrl(
+  rawUrl: string,
+  label: string,
+  allowInsecureLoopback = process.env["WARMSTASH_MCP_ALLOW_INSECURE_HTTP"] === "1",
+): Promise<URL> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error(`Invalid ${label} URL "${rawUrl}"`);
+  }
+  const isLoopback = isLoopbackHost(parsed.hostname);
+  if (parsed.protocol === "https:") {
+    // ok
+  } else if (parsed.protocol === "http:" && isLoopback && allowInsecureLoopback) {
+    return parsed;
+  } else {
+    throw new Error(
+      `Disallowed ${label} URL scheme "${parsed.protocol}" (https:// required; loopback http:// requires WARMSTASH_MCP_ALLOW_INSECURE_HTTP=1)`,
+    );
+  }
+  const bareHost = parsed.hostname.replace(/^\[|\]$/g, "");
+  if (net.isIP(bareHost)) {
+    if (isBlockedIp(bareHost)) {
+      throw new Error(`Blocked private/reserved IP for ${label}: ${bareHost}`);
+    }
+    return parsed;
+  }
+  if (isLoopback) {
+    throw new Error(`Blocked loopback host for ${label}: ${bareHost}`);
+  }
+  const addrs = await dns.promises.lookup(bareHost, { all: true });
+  if (addrs.length === 0) {
+    throw new Error(`DNS resolution returned no addresses for ${bareHost}`);
+  }
+  for (const addr of addrs) {
+    if (isBlockedIp(addr.address)) {
+      throw new Error(`Blocked resolved private/reserved IP (${addr.address}) for ${label}`);
+    }
+  }
+  return parsed;
+}
+
+export function validatePositiveSafeInt(value: unknown, label: string): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
+    throw new Error(`Invalid ${label}: expected positive integer`);
+  }
+  return value;
+}
+
+async function readResponseBytesBounded(
+  res: Response,
+  maxBytes: number,
+  label: string,
+): Promise<Buffer> {
+  const clHeader = res.headers.get("content-length");
+  if (clHeader) {
+    const cl = Number.parseInt(clHeader, 10);
+    if (Number.isFinite(cl) && cl > maxBytes) {
+      throw new Error(`${label} response Content-Length (${cl}) exceeds cap (${maxBytes})`);
+    }
+  }
+  if (!res.body) {
+    return Buffer.alloc(0);
+  }
+  const reader = res.body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error(`${label} response exceeded max size limit (${maxBytes} bytes)`);
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, total);
+}
+
+function assertSafeCachePath(cacheDir: string, targetPath: string): string {
+  fs.mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
+  const realRoot = fs.realpathSync(cacheDir);
+  const parentDir = path.dirname(targetPath);
+  fs.mkdirSync(parentDir, { recursive: true, mode: 0o700 });
+  const parentStat = fs.lstatSync(parentDir);
+  if (parentStat.isSymbolicLink() || !parentStat.isDirectory()) {
+    throw new Error(`Refusing symlink or non-directory cache parent: ${parentDir}`);
+  }
+  const realParent = fs.realpathSync(parentDir);
+  if (realParent !== realRoot && !realParent.startsWith(`${realRoot}${path.sep}`)) {
+    throw new Error(`Cache path escapes cacheDir: ${targetPath}`);
+  }
+  if (fs.existsSync(targetPath)) {
+    const st = fs.lstatSync(targetPath);
+    if (st.isSymbolicLink() || !st.isFile()) {
+      throw new Error(`Refusing symlink or non-file cache entry: ${targetPath}`);
+    }
+  }
+  return path.join(realParent, path.basename(targetPath));
+}
 
 export interface FetchGithubOptions {
   repository: string;
@@ -99,42 +316,70 @@ function resolveGithubToken(explicit?: string): string | null {
 async function fetchJson<T>(
   fetchImpl: typeof fetch,
   url: string,
-  headers: Record<string, string>,
+  allowedAuthOrigin: string,
+  token: string | null,
+  baseHeaders: Record<string, string>,
   timeoutMs: number,
+  allowInsecureLoopback: boolean,
 ): Promise<T> {
-  const res = await fetchImpl(url, {
-    method: "GET",
-    headers,
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (!res.ok) {
-    throw new Error(`GitHub API HTTP ${res.status} for ${new URL(url).pathname}`);
+  let currentUrl = url;
+  for (let hop = 0; hop < MAX_REDIRECT_HOPS; hop++) {
+    const parsed = await validateRemoteUrl(currentUrl, "GitHub API", allowInsecureLoopback);
+    const headers: Record<string, string> = { ...baseHeaders };
+    if (token && parsed.origin === allowedAuthOrigin) {
+      headers["Authorization"] = `Bearer ${token}`;
+    } else {
+      delete headers["Authorization"];
+    }
+    const res = await fetchImpl(parsed.toString(), {
+      method: "GET",
+      headers,
+      redirect: "manual",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get("location");
+      if (!location) {
+        throw new Error(`GitHub API redirect (${res.status}) missing Location header`);
+      }
+      currentUrl = new URL(location, parsed).toString();
+      continue;
+    }
+    if (!res.ok) {
+      throw new Error(`GitHub API HTTP ${res.status} for ${parsed.pathname}`);
+    }
+    const raw = await readResponseBytesBounded(res, MAX_JSON_BYTES, "GitHub API JSON");
+    return JSON.parse(raw.toString("utf8")) as T;
   }
-  return (await res.json()) as T;
+  throw new Error("GitHub API exceeded maximum redirect hops");
 }
 
 /**
- * Fetches an artifact ZIP without forwarding the Authorization header across origin redirects.
+ * Fetches an artifact ZIP safely: validates every hop against SSRF/private IPs,
+ * strips Authorization on any origin other than the validated apiBaseOrigin (including hop 0),
+ * and enforces a hard streaming byte cap.
  */
 async function fetchZipSafely(
   fetchImpl: typeof fetch,
   url: string,
+  apiBaseOrigin: string,
   token: string | null,
   timeoutMs: number,
+  allowInsecureLoopback: boolean,
 ): Promise<Buffer> {
-  const targetOrigin = new URL(url).origin;
   let currentUrl = url;
 
-  for (let hop = 0; hop < 5; hop++) {
+  for (let hop = 0; hop < MAX_REDIRECT_HOPS; hop++) {
+    const parsed = await validateRemoteUrl(currentUrl, "artifact download", allowInsecureLoopback);
     const headers: Record<string, string> = {
       Accept: "application/vnd.github+json",
       "X-GitHub-Api-Version": "2022-11-28",
       "User-Agent": "warmstash-mcp/0.1",
     };
-    if (token && new URL(currentUrl).origin === targetOrigin) {
+    if (token && parsed.origin === apiBaseOrigin) {
       headers["Authorization"] = `Bearer ${token}`;
     }
-    const res = await fetchImpl(currentUrl, {
+    const res = await fetchImpl(parsed.toString(), {
       method: "GET",
       headers,
       redirect: "manual",
@@ -145,14 +390,13 @@ async function fetchZipSafely(
       if (!location) {
         throw new Error(`Artifact redirect (${res.status}) missing Location header`);
       }
-      currentUrl = new URL(location, currentUrl).toString();
+      currentUrl = new URL(location, parsed).toString();
       continue;
     }
     if (!res.ok) {
       throw new Error(`Artifact download HTTP ${res.status}`);
     }
-    const arr = await res.arrayBuffer();
-    return Buffer.from(arr);
+    return readResponseBytesBounded(res, MAX_ZIP_BYTES, "Artifact ZIP");
   }
   throw new Error("Artifact download exceeded maximum redirect hops");
 }
@@ -205,38 +449,43 @@ export async function fetchGithubXrayReports(
     throw new Error(`Invalid repository "${repo}" (expected "owner/repo")`);
   }
 
-  const apiBase = (
+  const rawApiBase = (
     options.apiBaseUrl ??
     process.env["GITHUB_API_URL"] ??
     "https://api.github.com"
   ).replace(/\/+$/, "");
+  const allowInsecureLoopback = process.env["WARMSTASH_MCP_ALLOW_INSECURE_HTTP"] === "1";
+  const parsedApiBase = await validateRemoteUrl(rawApiBase, "GITHUB_API_URL", allowInsecureLoopback);
+  const apiBase = parsedApiBase.toString().replace(/\/+$/, "");
+  const apiBaseOrigin = parsedApiBase.origin;
   const token = resolveGithubToken(options.token);
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? 15_000;
   const maxRuns = Math.min(Math.max(options.maxRuns ?? 10, 1), 50);
   const useCache = options.useCache ?? true;
   const cacheDir = options.cacheDir ?? resolveDefaultCacheDir();
-  const artifactRegex = options.artifactNamePattern
-    ? new RegExp(options.artifactNamePattern, "i")
-    : /xray/i;
+  const artifactMatches = options.artifactNamePattern
+    ? compileSafePatternMatcher(options.artifactNamePattern)
+    : (name: string) => name.toLowerCase().includes("xray");
 
-  const headers: Record<string, string> = {
+  const baseHeaders: Record<string, string> = {
     Accept: "application/vnd.github+json",
     "X-GitHub-Api-Version": "2022-11-28",
     "User-Agent": "warmstash-mcp/0.1",
   };
-  if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
-  }
 
   const warnings: string[] = [];
   let runs: RawRun[] = [];
   if (options.runId) {
+    const safeRunId = validatePositiveSafeInt(options.runId, "runId");
     const single = await fetchJson<RawRun>(
       fetchImpl,
-      `${apiBase}/repos/${repo}/actions/runs/${options.runId}`,
-      headers,
+      `${apiBase}/repos/${repo}/actions/runs/${safeRunId}`,
+      apiBaseOrigin,
+      token,
+      baseHeaders,
       timeoutMs,
+      allowInsecureLoopback,
     );
     runs = [single];
   } else {
@@ -249,8 +498,11 @@ export async function fetchGithubXrayReports(
     const listResp = await fetchJson<{ workflow_runs?: RawRun[] }>(
       fetchImpl,
       `${apiBase}/repos/${repo}/actions/runs?${params.toString()}`,
-      headers,
+      apiBaseOrigin,
+      token,
+      baseHeaders,
       timeoutMs,
+      allowInsecureLoopback,
     );
     runs = listResp.workflow_runs ?? [];
     if (options.workflow) {
@@ -269,20 +521,30 @@ export async function fetchGithubXrayReports(
   let cacheHits = 0;
 
   for (const run of runs) {
+    let runId: number;
+    try {
+      runId = validatePositiveSafeInt(run.id, "run.id");
+    } catch (err) {
+      warnings.push(`Skipped run with invalid ID: ${err instanceof Error ? err.message : String(err)}`);
+      continue;
+    }
     let artifacts: RawArtifact[] = [];
     try {
       const artResp = await fetchJson<{ artifacts?: RawArtifact[] }>(
         fetchImpl,
-        `${apiBase}/repos/${repo}/actions/runs/${run.id}/artifacts?per_page=100`,
-        headers,
+        `${apiBase}/repos/${repo}/actions/runs/${runId}/artifacts?per_page=100`,
+        apiBaseOrigin,
+        token,
+        baseHeaders,
         timeoutMs,
+        allowInsecureLoopback,
       );
       artifacts = (artResp.artifacts ?? []).filter(
-        (a) => !a.expired && artifactRegex.test(a.name),
+        (a) => !a.expired && artifactMatches(a.name),
       );
     } catch (err) {
       warnings.push(
-        `Run ${run.id}: failed listing artifacts (${err instanceof Error ? err.message : String(err)})`,
+        `Run ${runId}: failed listing artifacts (${err instanceof Error ? err.message : String(err)})`,
       );
       continue;
     }
@@ -292,35 +554,48 @@ export async function fetchGithubXrayReports(
     try {
       const jobsResp = await fetchJson<{ jobs?: RawJob[] }>(
         fetchImpl,
-        `${apiBase}/repos/${repo}/actions/runs/${run.id}/jobs?per_page=100`,
-        headers,
+        `${apiBase}/repos/${repo}/actions/runs/${runId}/jobs?per_page=100`,
+        apiBaseOrigin,
+        token,
+        baseHeaders,
         timeoutMs,
+        allowInsecureLoopback,
       );
       jobs = jobsResp.jobs ?? [];
     } catch (err) {
       warnings.push(
-        `Run ${run.id}: jobs metadata unavailable (${err instanceof Error ? err.message : String(err)})`,
+        `Run ${runId}: jobs metadata unavailable (${err instanceof Error ? err.message : String(err)})`,
       );
     }
 
     for (const artifact of artifacts) {
-      const cacheFile = buildCacheFilePath(cacheDir, repo, run.id, artifact.id);
-      if (useCache && fs.existsSync(cacheFile)) {
+      let artifactId: number;
+      try {
+        artifactId = validatePositiveSafeInt(artifact.id, "artifact.id");
+      } catch (err) {
+        warnings.push(`Run ${runId}: skipped artifact with invalid ID (${err instanceof Error ? err.message : String(err)})`);
+        continue;
+      }
+      const cacheFile = buildCacheFilePath(cacheDir, repo, runId, artifactId);
+      if (useCache) {
         try {
-          const cached = JSON.parse(fs.readFileSync(cacheFile, "utf8")) as {
-            source: string;
-            report: unknown;
-            enrichment: ReportEnrichment;
-          };
-          const parsedReport = parseXrayReport(cached.report, cacheFile);
-          reports.push({
-            source: cached.source,
-            report: parsedReport,
-            enrichment: cached.enrichment,
-            fromCache: true,
-          });
-          cacheHits += 1;
-          continue;
+          const safeReadPath = assertSafeCachePath(cacheDir, cacheFile);
+          if (fs.existsSync(safeReadPath)) {
+            const cached = JSON.parse(fs.readFileSync(safeReadPath, "utf8")) as {
+              source: string;
+              report: unknown;
+              enrichment: ReportEnrichment;
+            };
+            const parsedReport = parseXrayReport(cached.report, safeReadPath);
+            reports.push({
+              source: cached.source,
+              report: parsedReport,
+              enrichment: cached.enrichment,
+              fromCache: true,
+            });
+            cacheHits += 1;
+            continue;
+          }
         } catch {
           // Corrupted cache entry; fall through and re-download.
         }
@@ -329,10 +604,17 @@ export async function fetchGithubXrayReports(
       try {
         const downloadUrl =
           artifact.archive_download_url ||
-          `${apiBase}/repos/${repo}/actions/artifacts/${artifact.id}/zip`;
-        const zipBuf = await fetchZipSafely(fetchImpl, downloadUrl, token, timeoutMs);
+          `${apiBase}/repos/${repo}/actions/artifacts/${artifactId}/zip`;
+        const zipBuf = await fetchZipSafely(
+          fetchImpl,
+          downloadUrl,
+          apiBaseOrigin,
+          token,
+          timeoutMs,
+          allowInsecureLoopback,
+        );
         artifactsDownloaded += 1;
-        const entries = extractZipEntries(zipBuf);
+        const entries = extractZipEntries(zipBuf, { jsonOnly: true });
         const jsonEntries = entries.filter((e) => e.name.toLowerCase().endsWith(".json"));
         let foundInArtifact = false;
 
@@ -374,13 +656,13 @@ export async function fetchGithubXrayReports(
             report.run_context.runner_labels = enrichment.runnerLabels;
           }
 
-          const source = `github:${repo}#run-${run.id}/${artifact.name}/${entry.name}`;
+          const source = `github:${repo}#run-${runId}/${artifact.name}/${entry.name}`;
           if (useCache && !foundInArtifact) {
-            fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
+            const safeWritePath = assertSafeCachePath(cacheDir, cacheFile);
             fs.writeFileSync(
-              cacheFile,
+              safeWritePath,
               JSON.stringify({ source, report, enrichment }),
-              "utf8",
+              { encoding: "utf8", mode: 0o600 },
             );
           }
           reports.push({ source, report, enrichment, fromCache: false });

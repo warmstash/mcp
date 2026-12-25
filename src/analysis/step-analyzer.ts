@@ -1,3 +1,4 @@
+import { compileSafePatternMatcher } from "../ingest/github.js";
 import type {
   BottleneckBadge,
   LoadedReport,
@@ -130,7 +131,9 @@ export function listAnalyzedSteps(
   const r = loaded.report;
   const sortBy: StepSortBy = options.sortBy ?? "duration";
   const includeSkipped = options.includeSkipped ?? false;
-  const regex = options.namePattern ? new RegExp(options.namePattern, "i") : null;
+  const matchesName = options.namePattern
+    ? compileSafePatternMatcher(options.namePattern)
+    : null;
   const totalWall = Math.max(
     1,
     r.amdahl?.total_wall_ms ?? r.run_context.job_duration_ms,
@@ -141,7 +144,7 @@ export function listAnalyzedSteps(
     if (options.bucket && s.bucket !== options.bucket) return false;
     if (options.badge && s.bottleneck_badge !== options.badge) return false;
     if (options.minDurationMs !== undefined && s.duration_ms < options.minDurationMs) return false;
-    if (regex && !regex.test(s.name)) return false;
+    if (matchesName && !matchesName(s.name)) return false;
     return true;
   });
 

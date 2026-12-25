@@ -87,6 +87,7 @@ jobs:
   publish-npm:
     name: Publish @warmstash/mcp to npm
     needs: verify
+    environment: release
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -149,6 +150,7 @@ jobs:
   publish-mcp-registry:
     name: Validate & Publish to Official MCP Registry
     needs: publish-npm
+    environment: release
     runs-on: ubuntu-24.04
     permissions:
       contents: read

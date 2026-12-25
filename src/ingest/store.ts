@@ -60,10 +60,17 @@ export function isReportFailed(report: XrayReport, enrichment?: ReportEnrichment
   return report.steps.some((s) => s.conclusion?.toLowerCase() === "failure");
 }
 
+const DEFAULT_MAX_REPORTS = 200;
+
 export class ReportStore {
   private readonly items = new Map<string, LoadedReport>();
   private readonly aliases = new Map<string, string>();
   private readonly contentHashes = new Map<string, string>();
+  private readonly maxReports: number;
+
+  constructor(maxReports = DEFAULT_MAX_REPORTS) {
+    this.maxReports = maxReports;
+  }
 
   add(opts: AddReportOptions): { entry: LoadedReport; deduplicated: boolean } {
     const contentHash = computeContentHash(opts.report);
@@ -80,6 +87,10 @@ export class ReportStore {
         }
         return { entry: existing, deduplicated: true };
       }
+    }
+
+    if (this.items.size >= this.maxReports) {
+      throw new Error(`Report store limit (${this.maxReports}) reached`);
     }
 
     const baseId = deriveReportId(opts.report, opts.source);
@@ -173,5 +184,20 @@ export class ReportStore {
     this.items.clear();
     this.aliases.clear();
     this.contentHashes.clear();
+  }
+
+  /** Creates an isolated store seeded with independent copies of current entries. */
+  clone(): ReportStore {
+    const copy = new ReportStore(this.maxReports);
+    for (const [id, entry] of this.items.entries()) {
+      copy.items.set(id, { ...entry });
+    }
+    for (const [alias, id] of this.aliases.entries()) {
+      copy.aliases.set(alias, id);
+    }
+    for (const [hash, id] of this.contentHashes.entries()) {
+      copy.contentHashes.set(hash, id);
+    }
+    return copy;
   }
 }
