@@ -17,6 +17,10 @@ export interface FleetAnalysis {
   wallMsSummary: { p50: number; p90: number; min: number; max: number; lotterySpreadPct: number };
   cpuSkuMix: FleetDistributionItem[];
   providerMix: FleetDistributionItem[];
+  cloudProviderMix: FleetDistributionItem[];
+  regionMix: FleetDistributionItem[];
+  zoneMix: FleetDistributionItem[];
+  cfColoMix: FleetDistributionItem[];
   archMix: FleetDistributionItem[];
   kernelMix: FleetDistributionItem[];
   diskTransportMix: FleetDistributionItem[];
@@ -28,6 +32,8 @@ export interface FleetAnalysis {
     highCpuStealCount: number;
     linux700Count: number;
     swapUsedCount: number;
+    oomKillCount: number;
+    cgroupThrottledCount: number;
   };
   chronicBottlenecks: Array<{
     stepName: string;
@@ -94,6 +100,34 @@ export function analyzeFleet(reports: LoadedReport[]): FleetAnalysis {
     analyses.map((a) => ({ key: a.provider.provider, wallMs: a.vitalSigns.wallMs })),
     total,
   );
+  const cloudProviderMix = buildDistribution(
+    analyses.map((a) => ({
+      key: a.placement?.cloud_provider ?? "unknown",
+      wallMs: a.vitalSigns.wallMs,
+    })),
+    total,
+  );
+  const regionMix = buildDistribution(
+    analyses.map((a) => ({
+      key: a.placement?.region ?? "unknown",
+      wallMs: a.vitalSigns.wallMs,
+    })),
+    total,
+  );
+  const zoneMix = buildDistribution(
+    analyses.map((a) => ({
+      key: a.placement?.availability_zone ?? "unknown",
+      wallMs: a.vitalSigns.wallMs,
+    })),
+    total,
+  );
+  const cfColoMix = buildDistribution(
+    analyses.map((a) => ({
+      key: a.placement?.cf_colo ?? "unknown",
+      wallMs: a.vitalSigns.wallMs,
+    })),
+    total,
+  );
   const archMix = buildDistribution(
     analyses.map((a) => ({ key: a.hardware.arch, wallMs: a.vitalSigns.wallMs })),
     total,
@@ -116,6 +150,8 @@ export function analyzeFleet(reports: LoadedReport[]): FleetAnalysis {
   let highCpuStealCount = 0;
   let linux700Count = 0;
   let swapUsedCount = 0;
+  let oomKillCount = 0;
+  let cgroupThrottledCount = 0;
 
   const stepStats = new Map<string, { durs: number[]; badges: Map<string, number> }>();
   const findingCounts = new Map<string, { id: string; title: string; severity: string; count: number }>();
@@ -133,6 +169,17 @@ export function analyzeFleet(reports: LoadedReport[]): FleetAnalysis {
     }
     if (a.hardware.kernelRelease.startsWith("7.0.0")) linux700Count += 1;
     if (a.vitalSigns.peakSwapUsedMib >= 256) swapUsedCount += 1;
+    const sampleOoms = rep.report.samples.reduce(
+      (sum, s) => sum + (s.oom_kills_delta ?? 0),
+      0,
+    );
+    const hasOom =
+      sampleOoms > 0 ||
+      (rep.report.failure_autopsy?.kernel_oom_kills ?? 0) > 0 ||
+      (rep.report.failure_autopsy?.cgroup_oom_kills ?? 0) > 0 ||
+      (rep.report.cgroup?.mem_oom_kill_events ?? 0) > 0;
+    if (hasOom) oomKillCount += 1;
+    if ((rep.report.cgroup?.cpu_throttled_ms ?? 0) > 0) cgroupThrottledCount += 1;
 
     for (const st of rep.report.steps) {
       if (st.skipped || st.duration_ms < 3000) continue;
@@ -198,6 +245,10 @@ export function analyzeFleet(reports: LoadedReport[]): FleetAnalysis {
     },
     cpuSkuMix,
     providerMix,
+    cloudProviderMix,
+    regionMix,
+    zoneMix,
+    cfColoMix,
     archMix,
     kernelMix,
     diskTransportMix,
@@ -209,6 +260,8 @@ export function analyzeFleet(reports: LoadedReport[]): FleetAnalysis {
       highCpuStealCount,
       linux700Count,
       swapUsedCount,
+      oomKillCount,
+      cgroupThrottledCount,
     },
     chronicBottlenecks,
     recurringFindings,

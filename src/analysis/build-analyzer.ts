@@ -1,8 +1,15 @@
 import type {
   AmdahlBucket,
+  CgroupLimits,
+  CollectorGroup,
   Finding,
+  LinkerSummary,
   LoadedReport,
+  MachinePlacement,
   MountInfo,
+  NetworkHealthSummary,
+  TelemetryLevel,
+  ToolTraces,
   XrayReport,
 } from "../schema/xray.js";
 import { resolveCpuSku, type CpuSkuProfile } from "./cpu-skus.js";
@@ -29,12 +36,21 @@ export interface BuildAnalysis {
     gitRef: string | null;
     stepNameSource: string;
     telemetryLevel: string;
+    telemetryGroups: CollectorGroup[];
+    gitSha: string | null;
+    workflowJobCount: number | null;
+    repositoryVisibility: string | null;
     preStartedAtUtc: string;
     postEndedAtUtc: string | null;
     jobDurationMs: number;
     queueDurationMs: number | null;
     conclusion: string;
   };
+  placement: MachinePlacement | null;
+  cgroup: CgroupLimits | null;
+  networkHealth: NetworkHealthSummary | null;
+  linkerSummary: LinkerSummary | null;
+  toolTraces: ToolTraces | null;
   provider: DetectedProvider & {
     runnerName: string | null;
     runnerGroup: string | null;
@@ -169,6 +185,34 @@ function severityRank(sev: Finding["severity"]): number {
       return 2;
     case "info":
       return 3;
+  }
+}
+
+function defaultGroupsForLevel(level: TelemetryLevel): CollectorGroup[] {
+  switch (level) {
+    case "minimal":
+      return ["system"];
+    case "lite":
+      return ["system", "placement", "github"];
+    case "deep":
+      return [
+        "system",
+        "placement",
+        "github",
+        "processes",
+        "network",
+        "workspace",
+        "tools",
+      ];
+    default:
+      return [
+        "system",
+        "placement",
+        "github",
+        "processes",
+        "network",
+        "workspace",
+      ];
   }
 }
 
@@ -375,6 +419,41 @@ export function analyzeBuild(
   if (hasUnusedEphemeralNvme) {
     highlights.push("Unused ephemeral NVMe /mnt disk detected while workspace uses virtual/SCSI root.");
   }
+  if (r.placement?.cloud_provider || r.placement?.region) {
+    const loc = [r.placement.cloud_provider, r.placement.region, r.placement.availability_zone]
+      .filter(Boolean)
+      .join("/");
+    const sku = r.placement.instance_type ? ` (${r.placement.instance_type})` : "";
+    highlights.push(`Placement: ${loc}${sku}.`);
+  }
+  if ((r.cgroup?.cpu_throttled_ms ?? 0) > 500) {
+    highlights.push(`Container cgroup CPU throttling observed: ${r.cgroup?.cpu_throttled_ms} ms.`);
+  }
+  const oomTotal =
+    (r.failure_autopsy?.kernel_oom_kills ?? 0) +
+    (r.failure_autopsy?.cgroup_oom_kills ?? 0) +
+    (r.cgroup?.mem_oom_kill_events ?? 0);
+  if (oomTotal > 0) {
+    highlights.push(`OOM kill events detected: ${oomTotal}.`);
+  }
+  if ((r.network_health?.tcp_retrans_pct ?? 0) >= 1.0) {
+    highlights.push(
+      `Elevated TCP retransmissions: ${r.network_health?.tcp_retrans_pct}% (${r.network_health?.tcp_retrans_segs} segs).`,
+    );
+  }
+  if (
+    r.linker_summary?.dominant_linker === "ld.bfd" &&
+    r.linker_summary.link_duration_ms >= 5000
+  ) {
+    highlights.push(
+      `Slow GNU ld.bfd linking (${(r.linker_summary.link_duration_ms / 1000).toFixed(1)}s); consider lld or mold.`,
+    );
+  }
+
+  const telemetryGroups =
+    r.telemetry_groups.length > 0
+      ? r.telemetry_groups
+      : defaultGroupsForLevel(r.telemetry_level);
 
   return {
     reportId: loaded.id,
@@ -390,12 +469,21 @@ export function analyzeBuild(
       gitRef: rc.git_ref,
       stepNameSource: rc.step_name_source,
       telemetryLevel: r.telemetry_level,
+      telemetryGroups,
+      gitSha: rc.git_sha,
+      workflowJobCount: rc.workflow_job_count,
+      repositoryVisibility: rc.repository_visibility,
       preStartedAtUtc: rc.pre_started_at_utc,
       postEndedAtUtc: rc.post_ended_at_utc,
       jobDurationMs: rc.job_duration_ms,
-      queueDurationMs: loaded.enrichment?.queueDurationMs ?? null,
+      queueDurationMs: rc.queue_wait_ms ?? loaded.enrichment?.queueDurationMs ?? null,
       conclusion: hasFailure ? "failure" : (loaded.enrichment?.jobConclusion ?? "success"),
     },
+    placement: r.placement,
+    cgroup: r.cgroup,
+    networkHealth: r.network_health,
+    linkerSummary: r.linker_summary,
+    toolTraces: r.tool_traces,
     provider: {
       ...detected,
       runnerName: rc.runner_name,

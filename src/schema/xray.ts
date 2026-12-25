@@ -1,11 +1,21 @@
 import { z } from "zod";
 
-export const TelemetryLevelSchema = z.enum(["standard", "minimal"]);
+export const TelemetryLevelSchema = z.enum(["minimal", "lite", "standard", "deep"]);
+export const CollectorGroupSchema = z.enum([
+  "system",
+  "placement",
+  "github",
+  "processes",
+  "network",
+  "workspace",
+  "tools",
+]);
 export const StepNameSourceSchema = z.enum(["github_api", "runner_worker", "fallback"]);
 export const DiskTransportSchema = z.enum([
   "nvme",
   "virtio",
   "scsi_or_virtual",
+  "ublk",
   "tmpfs",
   "unknown",
 ]);
@@ -35,6 +45,113 @@ export const BottleneckBadgeSchema = z.enum([
 ]);
 export const FindingSeveritySchema = z.enum(["critical", "warning", "tip", "info"]);
 
+export const ActionRefInfoSchema = z.object({
+  slug: z.string().max(4096),
+  ref_label: z.string().max(4096).nullable().optional().default(null),
+  is_sha_pinned: z.boolean().optional().default(false),
+});
+
+export const MachinePlacementSchema = z.object({
+  cloud_provider: z.string().max(4096).nullable().optional().default(null),
+  region: z.string().max(4096).nullable().optional().default(null),
+  availability_zone: z.string().max(4096).nullable().optional().default(null),
+  availability_zone_id: z.string().max(4096).nullable().optional().default(null),
+  instance_type: z.string().max(4096).nullable().optional().default(null),
+  capacity_type: z.string().max(4096).nullable().optional().default(null),
+  asn: z.number().nullable().optional().default(null),
+  as_org: z.string().max(4096).nullable().optional().default(null),
+  cf_colo: z.string().max(4096).nullable().optional().default(null),
+  country: z.string().max(4096).nullable().optional().default(null),
+  egress_region: z.string().max(4096).nullable().optional().default(null),
+  region_source: z.string().max(4096).nullable().optional().default(null),
+  confidence: z.string().max(4096).nullable().optional().default(null),
+  evidence: z.array(z.string().max(4096)).max(256).optional().default([]),
+});
+
+export const CgroupLimitsSchema = z.object({
+  version: z.number().int().nonnegative().optional().default(0),
+  in_container: z.boolean().optional().default(false),
+  cpu_quota_cores: z.number().nullable().optional().default(null),
+  mem_limit_mib: z.number().nullable().optional().default(null),
+  cpu_throttled_periods: z.number().nullable().optional().default(null),
+  cpu_throttled_ms: z.number().nullable().optional().default(null),
+  mem_peak_mib: z.number().nullable().optional().default(null),
+  mem_oom_events: z.number().nullable().optional().default(null),
+  mem_oom_kill_events: z.number().nullable().optional().default(null),
+  mem_high_events: z.number().nullable().optional().default(null),
+  mem_max_events: z.number().nullable().optional().default(null),
+});
+
+export const PassiveRttSampleSchema = z.object({
+  target: z.string().max(4096),
+  dns_ms: z.number().nullable().optional().default(null),
+  ttfb_ms: z.number().nonnegative(),
+  total_ms: z.number().nonnegative(),
+});
+
+export const NetworkHealthSummarySchema = z.object({
+  tcp_retrans_segs: z.number().nonnegative().optional().default(0),
+  tcp_out_segs: z.number().nonnegative().optional().default(0),
+  tcp_retrans_pct: z.number().nonnegative().optional().default(0),
+  tcp_in_errs: z.number().nonnegative().optional().default(0),
+  peak_sockets_used: z.number().nullable().optional().default(null),
+  peak_tcp_inuse: z.number().nullable().optional().default(null),
+  nic_speed_mbps: z.number().nullable().optional().default(null),
+  nic_mtu: z.number().nullable().optional().default(null),
+  passive_rtts: z.array(PassiveRttSampleSchema).max(256).optional().default([]),
+});
+
+export const LinkerSummarySchema = z.object({
+  detected_linkers: z.array(z.string().max(4096)).max(64).optional().default([]),
+  dominant_linker: z.string().max(4096).nullable().optional().default(null),
+  link_invocations: z.number().nonnegative().optional().default(0),
+  link_duration_ms: z.number().nonnegative().optional().default(0),
+  link_cpu_ms: z.number().nonnegative().optional().default(0),
+  link_peak_rss_mib: z.number().nonnegative().optional().default(0),
+  detected_jobs_flags: z.array(z.string().max(4096)).max(64).optional().default([]),
+});
+
+export const CompilerCacheStatsSchema = z.object({
+  tool: z.string().max(4096),
+  hits: z.number().nonnegative(),
+  misses: z.number().nonnegative(),
+  hit_rate_pct: z.number().nonnegative(),
+  cache_size_mib: z.number().nullable().optional().default(null),
+});
+
+export const TurboTraceSummarySchema = z.object({
+  runs_parsed: z.number().nonnegative().optional().default(0),
+  total_tasks: z.number().nonnegative().optional().default(0),
+  local_hits: z.number().nonnegative().optional().default(0),
+  remote_hits: z.number().nonnegative().optional().default(0),
+  misses: z.number().nonnegative().optional().default(0),
+});
+
+export const CargoTimingsSummarySchema = z.object({
+  reports_found: z.number().nonnegative().optional().default(0),
+  units_compiled: z.number().nullable().optional().default(null),
+  total_duration_ms: z.number().nullable().optional().default(null),
+});
+
+export const WarmstashCacheHandoffSchema = z.object({
+  hit_kind: z.string().max(4096).nullable().optional().default(null),
+  mount_backend: z.string().max(4096).nullable().optional().default(null),
+  mount_ms: z.number().nullable().optional().default(null),
+  save_ms: z.number().nullable().optional().default(null),
+  fetched_bytes: z.number().nullable().optional().default(null),
+  delta_bytes: z.number().nullable().optional().default(null),
+  dirty_files: z.number().nullable().optional().default(null),
+  cf_colo: z.string().max(4096).nullable().optional().default(null),
+});
+
+export const ToolTracesSchema = z.object({
+  ccache: CompilerCacheStatsSchema.nullable().optional().default(null),
+  sccache: CompilerCacheStatsSchema.nullable().optional().default(null),
+  turbo: TurboTraceSummarySchema.nullable().optional().default(null),
+  cargo_timings: CargoTimingsSummarySchema.nullable().optional().default(null),
+  warmstash_cache: WarmstashCacheHandoffSchema.nullable().optional().default(null),
+});
+
 export const RunContextSchema = z
   .object({
     repository: z.string().max(4096).nullable().optional().default(null),
@@ -57,6 +174,24 @@ export const RunContextSchema = z
     runner_provider: z.string().max(4096).nullable().optional().default(null),
     runner_provider_confidence: z.string().max(4096).nullable().optional().default(null),
     runner_provider_evidence: z.array(z.string().max(4096)).max(256).optional().default([]),
+    git_sha: z.string().max(4096).nullable().optional().default(null),
+    git_base_ref: z.string().max(4096).nullable().optional().default(null),
+    git_head_ref: z.string().max(4096).nullable().optional().default(null),
+    git_ref_type: z.string().max(4096).nullable().optional().default(null),
+    workflow_ref: z.string().max(4096).nullable().optional().default(null),
+    run_number: z.number().nullable().optional().default(null),
+    actor_kind: z.string().max(4096).nullable().optional().default(null),
+    job_id: z.number().nullable().optional().default(null),
+    job_html_url: z.string().max(4096).nullable().optional().default(null),
+    runner_id: z.number().nullable().optional().default(null),
+    runner_group_id: z.number().nullable().optional().default(null),
+    queue_wait_ms: z.number().nullable().optional().default(null),
+    setup_job_ms: z.number().nullable().optional().default(null),
+    workflow_job_count: z.number().nullable().optional().default(null),
+    workflow_failed_jobs: z.number().nullable().optional().default(null),
+    workflow_critical_path_share: z.number().nullable().optional().default(null),
+    repository_visibility: z.string().max(4096).nullable().optional().default(null),
+    action_inventory: z.array(ActionRefInfoSchema).max(512).optional().default([]),
     step_name_source: StepNameSourceSchema.optional().default("fallback"),
     pre_started_at_utc: z.string().max(4096).optional().default(""),
     post_ended_at_utc: z.string().max(4096).nullable().optional().default(null),
@@ -88,6 +223,17 @@ export const HardwareFingerprintSchema = z
     psi_available: z.boolean().optional().default(false),
     region_hint: z.string().max(4096).nullable().optional().default(null),
     asn_hint: z.number().nullable().optional().default(null),
+    dmi_chassis_asset_tag: z.string().max(4096).nullable().optional().default(null),
+    dmi_board_vendor: z.string().max(4096).nullable().optional().default(null),
+    cpu_isa_flags: z.array(z.string().max(4096)).max(256).optional().default([]),
+    cpu_l2_cache_kib: z.number().nullable().optional().default(null),
+    cpu_l3_cache_kib: z.number().nullable().optional().default(null),
+    numa_nodes: z.number().nullable().optional().default(null),
+    smt_active: z.boolean().nullable().optional().default(null),
+    cpu_max_mhz: z.number().nullable().optional().default(null),
+    cpu_cur_mhz: z.number().nullable().optional().default(null),
+    in_container: z.boolean().optional().default(false),
+    kernel_cloud_flavor: z.string().max(4096).nullable().optional().default(null),
   })
   ;
 
@@ -106,6 +252,13 @@ export const MountInfoSchema = z
     end_avail_mib: z.number().nonnegative().optional().default(0),
     rotational: z.boolean().nullable().optional().default(null),
     scheduler: z.string().max(4096).nullable().optional().default(null),
+    mount_options: z.array(z.string().max(4096)).max(128).optional().default([]),
+    block_model: z.string().max(4096).nullable().optional().default(null),
+    queue_nr_requests: z.number().nullable().optional().default(null),
+    inodes_total: z.number().nullable().optional().default(null),
+    start_avail_inodes: z.number().nullable().optional().default(null),
+    min_avail_inodes: z.number().nullable().optional().default(null),
+    end_avail_inodes: z.number().nullable().optional().default(null),
   })
   ;
 
@@ -128,6 +281,8 @@ export const DiskDevSampleSchema = z.object({
   read_ops: z.number().nonnegative(),
   write_ops: z.number().nonnegative(),
   io_ms: z.number().nonnegative(),
+  read_ms: z.number().nonnegative().optional().default(0),
+  write_ms: z.number().nonnegative().optional().default(0),
 });
 
 export const NetIfaceSampleSchema = z.object({
@@ -144,6 +299,8 @@ export const DiskDevSummarySchema = z.object({
   read_ops: z.number().nonnegative(),
   write_ops: z.number().nonnegative(),
   io_ms: z.number().nonnegative(),
+  avg_read_ms: z.number().nullable().optional().default(null),
+  avg_write_ms: z.number().nullable().optional().default(null),
 });
 
 export const NetIfaceSummarySchema = z.object({
@@ -185,6 +342,24 @@ export const Sample1HzSchema = z
     mnt_avail_mib: z.number().nullable().optional().default(null),
     disk_devs: z.array(DiskDevSampleSchema).max(20000).optional().default([]),
     net_ifaces: z.array(NetIfaceSampleSchema).max(20000).optional().default([]),
+    procs_running: z.number().nullable().optional().default(null),
+    procs_blocked: z.number().nullable().optional().default(null),
+    ctxt_per_s: z.number().nullable().optional().default(null),
+    forks_per_s: z.number().nullable().optional().default(null),
+    oom_kills_delta: z.number().nullable().optional().default(null),
+    pswpin_per_s: z.number().nullable().optional().default(null),
+    pswpout_per_s: z.number().nullable().optional().default(null),
+    pgmajfault_per_s: z.number().nullable().optional().default(null),
+    allocstall_delta: z.number().nullable().optional().default(null),
+    fd_allocated: z.number().nullable().optional().default(null),
+    fd_max: z.number().nullable().optional().default(null),
+    cgroup_throttled_ms_delta: z.number().nullable().optional().default(null),
+    cgroup_mem_current_mib: z.number().nullable().optional().default(null),
+    tcp_retrans_delta: z.number().nullable().optional().default(null),
+    tcp_out_segs_delta: z.number().nullable().optional().default(null),
+    tcp_in_errs_delta: z.number().nullable().optional().default(null),
+    sockets_used: z.number().nullable().optional().default(null),
+    tcp_inuse: z.number().nullable().optional().default(null),
   })
   ;
 
@@ -255,6 +430,7 @@ export const ProcessSpanSchema = z
     read_mib: z.number().nonnegative().optional().default(0),
     write_mib: z.number().nonnegative().optional().default(0),
     truncated: z.boolean().optional().default(false),
+    threads: z.number().nullable().optional().default(null),
   })
   ;
 
@@ -264,6 +440,10 @@ export const GitForensicsSchema = z.object({
   commit_count_capped: z.number().nullable().optional().default(null),
   fetch_depth_zero_suspected: z.boolean().optional().default(false),
   checkout_step_ms: z.number().nullable().optional().default(null),
+  pack_bytes: z.number().nullable().optional().default(null),
+  lfs_bytes: z.number().nullable().optional().default(null),
+  has_submodules: z.boolean().optional().default(false),
+  tracked_file_count: z.number().nullable().optional().default(null),
 });
 
 export const MtimeForensicsSchema = z.object({
@@ -290,6 +470,8 @@ export const WorkspaceForensicsSchema = z
     git: GitForensicsSchema.nullable().optional().default(null),
     mtime: MtimeForensicsSchema.nullable().optional().default(null),
     cache_dirs: z.array(CacheDirInfoSchema).max(20000).optional().default([]),
+    stack_tags: z.array(z.string().max(4096)).max(128).optional().default([]),
+    tool_cache_versions: z.array(z.string().max(4096)).max(256).optional().default([]),
   })
   ;
 
@@ -349,6 +531,8 @@ export const FailureAutopsySchema = z
     trailing_peak_swap_mib: z.number().nonnegative().optional().default(0),
     trailing_min_root_avail_mib: z.number().nullable().optional().default(null),
     trailing_psi_mem_full_max_pct: z.number().nullable().optional().default(null),
+    kernel_oom_kills: z.number().nullable().optional().default(null),
+    cgroup_oom_kills: z.number().nullable().optional().default(null),
   })
   ;
 
@@ -388,8 +572,11 @@ export const XrayReportSchema = z
     schema_version: z.string().max(4096),
     xray_version: z.string().max(4096).optional().default("unknown"),
     telemetry_level: TelemetryLevelSchema.optional().default("standard"),
+    telemetry_groups: z.array(CollectorGroupSchema).max(32).optional().default([]),
     run_context: RunContextSchema,
     hardware: HardwareFingerprintSchema,
+    placement: MachinePlacementSchema.nullable().optional().default(null),
+    cgroup: CgroupLimitsSchema.nullable().optional().default(null),
     storage: StorageTopologySchema.optional().default({}),
     samples: z.array(Sample1HzSchema).max(20000).optional().default([]),
     steps: z.array(StepSummarySchema).max(20000).optional().default([]),
@@ -397,6 +584,9 @@ export const XrayReportSchema = z
     workspace_forensics: WorkspaceForensicsSchema.nullable().optional().default(null),
     amdahl: AmdahlSummarySchema.nullable().optional().default(null),
     tool_rollups: z.array(ToolRollupSchema).max(20000).optional().default([]),
+    linker_summary: LinkerSummarySchema.nullable().optional().default(null),
+    network_health: NetworkHealthSummarySchema.nullable().optional().default(null),
+    tool_traces: ToolTracesSchema.nullable().optional().default(null),
     failure_autopsy: FailureAutopsySchema.nullable().optional().default(null),
     disk_devices: z.array(DiskDevSummarySchema).max(20000).optional().default([]),
     net_interfaces: z.array(NetIfaceSummarySchema).max(20000).optional().default([]),
@@ -411,6 +601,18 @@ export const XrayReportSchema = z
   ;
 
 export type TelemetryLevel = z.infer<typeof TelemetryLevelSchema>;
+export type CollectorGroup = z.infer<typeof CollectorGroupSchema>;
+export type ActionRefInfo = z.infer<typeof ActionRefInfoSchema>;
+export type MachinePlacement = z.infer<typeof MachinePlacementSchema>;
+export type CgroupLimits = z.infer<typeof CgroupLimitsSchema>;
+export type PassiveRttSample = z.infer<typeof PassiveRttSampleSchema>;
+export type NetworkHealthSummary = z.infer<typeof NetworkHealthSummarySchema>;
+export type LinkerSummary = z.infer<typeof LinkerSummarySchema>;
+export type CompilerCacheStats = z.infer<typeof CompilerCacheStatsSchema>;
+export type TurboTraceSummary = z.infer<typeof TurboTraceSummarySchema>;
+export type CargoTimingsSummary = z.infer<typeof CargoTimingsSummarySchema>;
+export type WarmstashCacheHandoff = z.infer<typeof WarmstashCacheHandoffSchema>;
+export type ToolTraces = z.infer<typeof ToolTracesSchema>;
 export type StepNameSource = z.infer<typeof StepNameSourceSchema>;
 export type DiskTransport = z.infer<typeof DiskTransportSchema>;
 export type PhaseBucket = z.infer<typeof PhaseBucketSchema>;
