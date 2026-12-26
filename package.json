@@ -26,6 +26,7 @@
     "rules",
     "GEMINI.md",
     "plugin.json",
+    "mcp.json",
     "mcp_config.json",
     "gemini-extension.json",
     ".mcp.json",

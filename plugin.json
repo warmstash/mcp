@@ -1,12 +1,21 @@
 {
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "warmstash",
+  "version": "0.1.0",
+  "description": "Local MCP server for WarmStash CI forensics, runner comparison, rightsizing, and cache ROI.",
   "author": {
     "name": "WarmStash",
     "url": "https://warmstash.com/"
   },
   "homepage": "https://warmstash.com/mcp/",
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/warmstash/mcp"
-  }
+  "repository": "https://github.com/warmstash/mcp",
+  "license": "Apache-2.0",
+  "keywords": [
+    "mcp",
+    "warmstash",
+    "xray",
+    "github-actions",
+    "ci-analytics",
+    "runner-comparison"
+  ]
 }

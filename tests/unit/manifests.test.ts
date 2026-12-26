@@ -37,7 +37,31 @@ describe("Cross-agent manifests, server.json, and .mcpb bundle", () => {
     assert.equal(geminiExt["version"], version);
     assert.equal(mcpb["version"], version);
     assert.equal(agPlugin["name"], "warmstash");
+    assert.equal(agPlugin["$schema"], "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json");
+    assert.equal(agPlugin["version"], version);
+    assert.equal(typeof agPlugin["repository"], "string");
+    assert.equal(agPlugin["license"], "Apache-2.0");
+    const allowedAgentPluginKeys = new Set([
+      "$schema",
+      "name",
+      "version",
+      "description",
+      "author",
+      "homepage",
+      "repository",
+      "license",
+      "keywords",
+      "extensions",
+    ]);
+    for (const key of Object.keys(agPlugin)) {
+      assert.ok(allowedAgentPluginKeys.has(key), `Unexpected key in plugin.json: ${key}`);
+    }
     assert.equal(claudeMarket["name"], "warmstash");
+
+    const agentMcp = readJson("mcp.json");
+    assert.equal(agentMcp["$schema"], "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json");
+    const agentMcpServers = agentMcp["mcpServers"] as Record<string, { type?: string }>;
+    assert.equal(agentMcpServers["warmstash"]?.type, "stdio");
 
     // Verify referenced companion files exist.
     for (const rel of [
@@ -50,6 +74,7 @@ describe("Cross-agent manifests, server.json, and .mcpb bundle", () => {
       ".claude-plugin/marketplace.json",
       "gemini-extension.json",
       "plugin.json",
+      "mcp.json",
       "server.json",
       "packaging/mcpb/manifest.json",
     ]) {
