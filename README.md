@@ -1,5 +1,7 @@
 # `@warmstash/mcp`
 
+[![WarmStash MCP server](https://glama.ai/mcp/servers/warmstash/mcp/badges/score.svg)](https://glama.ai/mcp/servers/warmstash/mcp)
+
 Model Context Protocol (MCP) server for deep analysis of [WarmStash X-Ray](https://github.com/warmstash/xray) CI flight-recorder reports (`xray-report.json`), multi-provider GitHub Actions runner comparisons, step-level bottleneck forensics, Amdahl-bounded machine rightsizing, and honest cache / [WarmStash](https://warmstash.com/) ROI analysis.
 
 ## Capabilities
