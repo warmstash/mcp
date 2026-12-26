@@ -11,7 +11,7 @@ on:
         required: false
         type: string
       dry_run:
-        description: Build and smoke-test without pushing images or attestations
+        description: Build and smoke-test without pushing images or syncing Docker Hub description
         required: false
         default: false
         type: boolean
@@ -28,9 +28,6 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      packages: write
-      id-token: write
-      attestations: write
     timeout-minutes: 20
     steps:
       - name: Checkout repository
@@ -38,12 +35,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Resolve version and target registries
+      - name: Resolve version and target image
         id: ver
         env:
           EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
           INPUT_TAG: ${{ inputs.tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
@@ -67,24 +65,18 @@ jobs:
           MAJOR="${BASH_REMATCH[1]}"
           MINOR="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
 
+          if [[ "$DRY_RUN" != "true" && ( -z "$DOCKERHUB_USERNAME" || -z "$DOCKERHUB_TOKEN" ) ]]; then
+            echo "Missing required DOCKERHUB_USERNAME and/or DOCKERHUB_TOKEN secret." >&2
+            exit 1
+          fi
+
+          REPO_SLUG="${DOCKERHUB_USERNAME:-boazberman}/warmstash-mcp"
           {
             echo "version=${VERSION}"
             echo "major=${MAJOR}"
             echo "minor=${MINOR}"
+            echo "image=docker.io/${REPO_SLUG}"
           } >> "$GITHUB_OUTPUT"
-
-          if [[ -n "$DOCKERHUB_USERNAME" && -n "$DOCKERHUB_TOKEN" ]]; then
-            echo "dockerhub_enabled=true" >> "$GITHUB_OUTPUT"
-            {
-              echo "images<<EOF"
-              echo "ghcr.io/warmstash/mcp"
-              echo "docker.io/${DOCKERHUB_USERNAME}/mcp"
-              echo "EOF"
-            } >> "$GITHUB_OUTPUT"
-          else
-            echo "dockerhub_enabled=false" >> "$GITHUB_OUTPUT"
-            echo "images=ghcr.io/warmstash/mcp" >> "$GITHUB_OUTPUT"
-          fi
 
       - name: Build local smoke image
         run: docker build -t warmstash-mcp:smoke .
@@ -117,16 +109,8 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - name: Log in to GitHub Container Registry
+      - name: Log in to Docker Hub
         if: inputs.dry_run != true
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Log in to Docker Hub (optional)
-        if: steps.ver.outputs.dockerhub_enabled == 'true' && inputs.dry_run != true
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -136,7 +120,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: ${{ steps.ver.outputs.images }}
+          images: ${{ steps.ver.outputs.image }}
           tags: |
             type=raw,value=${{ steps.ver.outputs.version }}
             type=raw,value=${{ steps.ver.outputs.minor }}
@@ -164,20 +148,12 @@ jobs:
           provenance: mode=max
           sbom: true
 
-      - name: Attest build provenance
+      - name: Sync Docker Hub README description
         if: inputs.dry_run != true
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-name: ghcr.io/warmstash/mcp
-          subject-digest: ${{ steps.push.outputs.digest }}
-          push-to-registry: true
-
-      - name: Sync Docker Hub README description (optional)
-        if: steps.ver.outputs.dockerhub_enabled == 'true' && inputs.dry_run != true
         uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa # v5.0.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-          repository: ${{ secrets.DOCKERHUB_USERNAME }}/mcp
+          repository: ${{ secrets.DOCKERHUB_USERNAME }}/warmstash-mcp
           short-description: "Local MCP server for WarmStash CI forensics, runner comparison, rightsizing, and cache ROI."
           readme-filepath: ./packaging/docker/README.md

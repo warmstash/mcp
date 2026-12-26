@@ -14,17 +14,17 @@ Deep forensic analysis of [WarmStash X-Ray](https://github.com/warmstash/xray) G
 
 ```bash
 # Minimal local stdio run (no credentials or required env vars)
-docker run -i --rm ghcr.io/warmstash/mcp
+docker run -i --rm boazberman/warmstash-mcp
 
 # Pre-load local X-Ray reports from a host directory
 docker run -i --rm \
   -v /path/to/xray-reports:/reports:ro \
-  ghcr.io/warmstash/mcp --reports /reports
+  boazberman/warmstash-mcp --reports /reports
 
 # Optional read-only token for fetch_github_xray_reports
 docker run -i --rm \
   -e GITHUB_TOKEN \
-  ghcr.io/warmstash/mcp
+  boazberman/warmstash-mcp
 ```
 
 ## MCP Client Config (`stdio`)
@@ -36,7 +36,7 @@ Works with Claude Code, Cursor, VS Code, Claude Desktop, and any stdio MCP clien
   "mcpServers": {
     "warmstash": {
       "command": "docker",
-      "args": ["run", "-i", "--rm", "ghcr.io/warmstash/mcp"]
+      "args": ["run", "-i", "--rm", "boazberman/warmstash-mcp"]
     }
   }
 }
@@ -47,8 +47,8 @@ Works with Claude Code, Cursor, VS Code, Claude Desktop, and any stdio MCP clien
 Add the published OCI image to a custom local catalog:
 
 ```bash
-docker mcp catalog create warmstash/mcp --title "WarmStash MCP"
-docker mcp catalog server add warmstash/mcp --server docker://ghcr.io/warmstash/mcp:latest
+docker mcp catalog create boazberman/warmstash-mcp --title "WarmStash MCP"
+docker mcp catalog server add boazberman/warmstash-mcp --server docker://boazberman/warmstash-mcp:latest
 ```
 
 ## Tools (12)
