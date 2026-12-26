@@ -26,10 +26,23 @@ describe("Cross-agent manifests, server.json, and .mcpb bundle", () => {
     const version = pkg["version"] as string;
     assert.equal(version, SERVER_VERSION);
     assert.equal(srv["version"], version);
-    const packages = srv["packages"] as Array<{ version: string; identifier: string; transport: { type: string } }>;
+    const packages = srv["packages"] as Array<{
+      registryType: string;
+      registryBaseUrl?: string;
+      version?: string;
+      fileSha256?: string;
+      identifier: string;
+      transport: { type: string };
+    }>;
     assert.equal(packages[0]?.version, version);
     assert.equal(packages[0]?.identifier, pkg["name"]);
     assert.equal(packages[0]?.transport.type, "stdio");
+    assert.equal(packages[1]?.registryType, "oci");
+    assert.equal(packages[1]?.identifier, `docker.io/boazberman/warmstash-mcp:${version}`);
+    assert.equal(packages[1]?.transport.type, "stdio");
+    assert.equal(packages[1]?.version, undefined);
+    assert.equal(packages[1]?.registryBaseUrl, undefined);
+    assert.equal(packages[1]?.fileSha256, undefined);
     assert.equal(pkg["mcpName"], srv["name"]);
     assert.ok((srv["description"] as string).length <= 100, "server.json description must be <= 100 chars");
 

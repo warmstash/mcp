@@ -8,13 +8,13 @@
     "url": "https://github.com/warmstash/mcp",
     "source": "github"
   },
-  "version": "0.1.0",
+  "version": "0.1.1",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@warmstash/mcp",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"
@@ -30,6 +30,30 @@
         {
           "name": "WARMSTASH_MCP_REPORTS",
           "description": "Optional colon- or comma-separated local paths (.json, .zip, or directory) to preload on startup (also accepts XRAY_MCP_REPORTS).",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        }
+      ]
+    },
+    {
+      "registryType": "oci",
+      "identifier": "docker.io/boazberman/warmstash-mcp:0.1.1",
+      "runtimeHint": "docker",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "GITHUB_TOKEN",
+          "description": "Optional read-only GitHub token for fetch_github_xray_reports.",
+          "isRequired": false,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
+          "name": "WARMSTASH_MCP_REPORTS",
+          "description": "Optional colon- or comma-separated paths inside the container (.json, .zip, or directory) to preload on startup (also accepts XRAY_MCP_REPORTS).",
           "isRequired": false,
           "isSecret": false,
           "format": "string"

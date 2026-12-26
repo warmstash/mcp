@@ -24,7 +24,7 @@ import {
 } from "./schema/xray.js";
 
 export const SERVER_NAME = "warmstash-mcp";
-export const SERVER_VERSION = "0.1.0";
+export const SERVER_VERSION = "0.1.1";
 
 export interface CreateServerOptions {
   store?: ReportStore;
