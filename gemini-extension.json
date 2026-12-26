@@ -1,6 +1,6 @@
 {
   "name": "warmstash",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Local MCP server for WarmStash CI forensics, runner comparison, rightsizing, and cache ROI.",
   "contextFileName": "GEMINI.md",
   "skills": [
