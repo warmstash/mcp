@@ -1,7 +1,7 @@
 {
   "name": "warmstash",
   "displayName": "WarmStash",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Local MCP server for WarmStash CI forensics, runner comparison, rightsizing, and cache ROI.",
   "author": {
     "name": "WarmStash",

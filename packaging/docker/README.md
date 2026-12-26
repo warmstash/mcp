@@ -2,7 +2,7 @@
 
 Local MCP server for WarmStash CI forensics, runner comparison, rightsizing, and cache ROI.
 
-Deep forensic analysis of [WarmStash X-Ray](https://github.com/warmstash/xray) GitHub Actions flight-recorder reports (`xray-report.json`): step-level bottleneck drilling, 1 Hz CPU/memory/PSI/IO traces, runner provider comparisons, Amdahl-bounded machine rightsizing with OOM/disk safety gates, and honest cache ROI. Ingests X-Ray report artifacts directly from GitHub Actions runs. **12 tools (10 read-only)**, runs locally over `stdio`, zero telemetry uploaded, non-root `node:20-alpine` image (`linux/amd64` and `linux/arm64`).
+Deep forensic analysis of [WarmStash X-Ray](https://github.com/warmstash/xray) GitHub Actions flight-recorder reports (`xray-report.json`): step-level bottleneck drilling, 1 Hz CPU/memory/PSI/IO traces, runner provider comparisons, Amdahl-bounded machine rightsizing with OOM/disk safety gates, and honest cache ROI. Ingests X-Ray report artifacts directly from GitHub Actions runs. **13 tools (10 read-only)**, runs locally over `stdio`, zero telemetry uploaded, non-root `node:20-alpine` image (`linux/amd64` and `linux/arm64`).
 
 - **Docs:** [warmstash.com/mcp](https://warmstash.com/mcp/)
 - **Source:** [github.com/warmstash/mcp](https://github.com/warmstash/mcp)
@@ -51,13 +51,14 @@ docker mcp catalog create boazberman/warmstash-mcp --title "WarmStash MCP"
 docker mcp catalog server add boazberman/warmstash-mcp --server docker://boazberman/warmstash-mcp:latest
 ```
 
-## Tools (12)
+## Tools (13)
 
 | Tool | Purpose |
 | :--- | :--- |
 | `load_xray_reports` | Load local `.json`, `.zip`, directories, or inline JSON reports into the session store |
 | `fetch_github_xray_reports` | Download X-Ray artifacts from GitHub Actions with Jobs API enrichment and local disk cache |
-| `list_reports` | List and filter loaded reports by provider, repo, workflow, job, SKU, or failed status |
+| `list_reports` | List and filter loaded reports by provider, repo, workflow, job, SKU, or failed status (paginated) |
+| `clear_reports` | Remove specific report IDs/aliases or clear the entire session store |
 | `analyze_build` | Deep single-report metadata, hardware, storage, vital signs, Amdahl ceiling, forensics, and findings |
 | `analyze_steps` | Rank/filter steps or drill into one step's 1 Hz concurrency histogram, memory trajectory, and tools |
 | `analyze_machine_sizing` | Simulate smaller/larger vCPU/RAM tiers with Amdahl scaling and hard OOM/disk safety gates |

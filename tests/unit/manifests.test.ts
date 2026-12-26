@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { extractZipEntries } from "../../src/ingest/zip.js";
+import { EMBEDDED_AGENTS_MD, EMBEDDED_SKILL_MD } from "../../src/install.js";
 import { SERVER_VERSION } from "../../src/server.js";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -123,5 +124,15 @@ describe("Cross-agent manifests, server.json, and .mcpb bundle", () => {
     assert.equal(manifest.version, SERVER_VERSION);
     const cli = entries.find((e) => e.name === "server/cli.mjs")!.data.toString("utf8");
     assert.ok(cli.startsWith("#!/usr/bin/env node\n"));
+  });
+
+  it("keeps embedded installer skill and agents rules in sync with repository files", () => {
+    const repoSkill = fs.readFileSync(
+      path.join(REPO_ROOT, "skills/xray-ci-forensics/SKILL.md"),
+      "utf8",
+    );
+    const repoAgents = fs.readFileSync(path.join(REPO_ROOT, "rules/AGENTS.md"), "utf8");
+    assert.equal(EMBEDDED_SKILL_MD.trim(), repoSkill.trim());
+    assert.equal(EMBEDDED_AGENTS_MD.trim(), repoAgents.trim());
   });
 });

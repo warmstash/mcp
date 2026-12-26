@@ -265,6 +265,10 @@ describe("MCP stdio E2E", () => {
         Buffer.byteLength(JSON.stringify(compConciseRaw)) <
           Buffer.byteLength(JSON.stringify(compDetailedRaw)),
       );
+      assert.ok(
+        Buffer.byteLength(JSON.stringify(compConciseRaw), "utf8") < 16384,
+        `Expected concise compare_runner_providers < 16 KiB, got ${Buffer.byteLength(JSON.stringify(compConciseRaw), "utf8")}`,
+      );
 
       // compare_runs.
       const diffOut = parseToolJson(
@@ -309,6 +313,10 @@ describe("MCP stdio E2E", () => {
       assert.equal(catDefault["detail"], "concise");
       assert.equal("cpuSkus" in catDefault, false);
       assert.ok((catDefault["providers"] as unknown[]).length >= 8);
+      assert.ok(
+        Buffer.byteLength(JSON.stringify(catDefaultRaw), "utf8") < 8192,
+        `Expected concise get_runner_catalog < 8 KiB, got ${Buffer.byteLength(JSON.stringify(catDefaultRaw), "utf8")}`,
+      );
 
       const catDetailed = parseToolJson(
         await client.callTool({ name: "get_runner_catalog", arguments: { detail: "detailed", includeSkus: true } }),

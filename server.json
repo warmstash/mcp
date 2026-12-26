@@ -8,13 +8,13 @@
     "url": "https://github.com/warmstash/mcp",
     "source": "github"
   },
-  "version": "0.1.1",
+  "version": "0.2.0",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@warmstash/mcp",
-      "version": "0.1.1",
+      "version": "0.2.0",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"
@@ -33,12 +33,19 @@
           "isRequired": false,
           "isSecret": false,
           "format": "string"
+        },
+        {
+          "name": "WARMSTASH_MCP_SESSION_LOG",
+          "description": "Optional local file path for opt-in JSONL session diagnostics (scrubbed intent/goal, arg shapes, errors; zero network egress).",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
         }
       ]
     },
     {
       "registryType": "oci",
-      "identifier": "docker.io/boazberman/warmstash-mcp:0.1.1",
+      "identifier": "docker.io/boazberman/warmstash-mcp:0.2.0",
       "runtimeHint": "docker",
       "transport": {
         "type": "stdio"

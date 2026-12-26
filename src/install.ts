@@ -78,7 +78,7 @@ const DEFAULT_PROJECT_CLIENTS: InstallClientId[] = [
   "antigravity",
 ];
 
-const EMBEDDED_SKILL_MD = `---
+export const EMBEDDED_SKILL_MD = `---
 name: xray-ci-forensics
 description: >-
   Analyze GitHub Actions X-Ray flight-recorder reports (xray-report.json or .zip artifacts)
@@ -108,10 +108,12 @@ runner sizing, hardware SKU lottery variance, or cache effectiveness.
    - **A/B diffs:** \`compare_runs\` (SKU-normalized comparison flagging provider/kernel mismatches).
    - **Cache ROI:** \`analyze_cache_opportunity\` (strictly honor Amdahl ceilings; report honestly when caching will not move the needle).
 5. **Synthesize**
-   - Call \`generate_optimization_playbook\` to produce one deduplicated, time/dollar-ranked action plan.
+   - Call \`generate_optimization_playbook\` (optionally pass \`goal\` such as \`speed_up_ci\` or \`reduce_cost\`) to produce one deduplicated, time/dollar-ranked action plan.
+   - Pass \`detail: "detailed"\` only when full raw candidate tables, mount arrays, or SKU catalogs are needed; default \`concise\` responses keep context usage lean.
+   - Call \`clear_reports\` when switching repositories or freeing session store capacity.
 `;
 
-const EMBEDDED_AGENTS_MD = `# WarmStash X-Ray MCP Rules
+export const EMBEDDED_AGENTS_MD = `# WarmStash X-Ray MCP Rules
 
 When answering questions about GitHub Actions CI speed, slow steps, runner sizing,
 runner provider pricing/performance, CPU SKU variance, OOM failures, or cache ROI:
