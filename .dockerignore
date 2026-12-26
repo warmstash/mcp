@@ -1,0 +1,17 @@
+.git
+.github
+.claude-plugin
+.vscode
+node_modules
+dist
+coverage
+docs
+packaging
+tests
+*.log
+*.tsbuildinfo
+.DS_Store
+.env
+.env.*
+tmp
+.cache

@@ -36,3 +36,40 @@ jobs:
 
       - name: Run full verification suite
         run: npm run check
+
+  docker:
+    name: Docker Build & MCP Stdio Smoke Test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build Docker image
+        run: docker build -t warmstash-mcp:ci .
+
+      - name: Verify MCP initialize & tools/list over stdio
+        run: |
+          OUT=$(printf '%s\n%s\n%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"ci-smoke","version":"0.0.1"}}}' \
+            '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' \
+            | docker run -i --rm warmstash-mcp:ci)
+          echo "$OUT"
+          echo "$OUT" | node -e '
+            const fs = require("node:fs");
+            const lines = fs.readFileSync(0, "utf8").trim().split(/\r?\n/).filter(Boolean).map(JSON.parse);
+            const init = lines.find((m) => m.id === 1);
+            const tools = lines.find((m) => m.id === 2);
+            if (!init?.result?.serverInfo || init.result.serverInfo.name !== "warmstash-mcp") {
+              throw new Error("Unexpected initialize response: " + JSON.stringify(init));
+            }
+            if (!Array.isArray(tools?.result?.tools) || tools.result.tools.length !== 12) {
+              throw new Error("Expected 12 tools, got: " + JSON.stringify(tools));
+            }
+            console.log("Docker MCP stdio smoke test passed:", init.result.serverInfo, "tools:", tools.result.tools.length);
+          '
