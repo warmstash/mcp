@@ -1,0 +1,183 @@
+name: Publish Docker Image
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Optional version tag to build (defaults to v<package.json version>)
+        required: false
+        type: string
+      dry_run:
+        description: Build and smoke-test without pushing images or attestations
+        required: false
+        default: false
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: warmstash-mcp-docker-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build & Publish Multi-Arch Container
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve version and target registries
+        id: ver
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          PKG_VERSION="$(node -p 'require("./package.json").version')"
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            TAG="$REF_NAME"
+            if [[ "$TAG" != "v${PKG_VERSION}" ]]; then
+              echo "Tag mismatch: ${TAG} != v${PKG_VERSION}" >&2
+              exit 1
+            fi
+          else
+            TAG="${INPUT_TAG:-v${PKG_VERSION}}"
+          fi
+
+          if [[ ! "$TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid version tag: ${TAG}" >&2
+            exit 1
+          fi
+          VERSION="${TAG#v}"
+          MAJOR="${BASH_REMATCH[1]}"
+          MINOR="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+
+          {
+            echo "version=${VERSION}"
+            echo "major=${MAJOR}"
+            echo "minor=${MINOR}"
+          } >> "$GITHUB_OUTPUT"
+
+          if [[ -n "$DOCKERHUB_USERNAME" && -n "$DOCKERHUB_TOKEN" ]]; then
+            echo "dockerhub_enabled=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "images<<EOF"
+              echo "ghcr.io/warmstash/mcp"
+              echo "docker.io/${DOCKERHUB_USERNAME}/mcp"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+          else
+            echo "dockerhub_enabled=false" >> "$GITHUB_OUTPUT"
+            echo "images=ghcr.io/warmstash/mcp" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build local smoke image
+        run: docker build -t warmstash-mcp:smoke .
+
+      - name: Verify MCP initialize & tools/list over stdio
+        run: |
+          OUT=$(printf '%s\n%s\n%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"ci-smoke","version":"0.0.1"}}}' \
+            '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' \
+            | docker run -i --rm warmstash-mcp:smoke)
+          echo "$OUT"
+          echo "$OUT" | node -e '
+            const fs = require("node:fs");
+            const lines = fs.readFileSync(0, "utf8").trim().split(/\r?\n/).filter(Boolean).map(JSON.parse);
+            const init = lines.find((m) => m.id === 1);
+            const tools = lines.find((m) => m.id === 2);
+            if (!init?.result?.serverInfo || init.result.serverInfo.name !== "warmstash-mcp") {
+              throw new Error("Unexpected initialize response: " + JSON.stringify(init));
+            }
+            if (!Array.isArray(tools?.result?.tools) || tools.result.tools.length !== 12) {
+              throw new Error("Expected 12 tools, got: " + JSON.stringify(tools));
+            }
+            console.log("Docker MCP stdio smoke test passed:", init.result.serverInfo, "tools:", tools.result.tools.length);
+          '
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GitHub Container Registry
+        if: inputs.dry_run != true
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Log in to Docker Hub (optional)
+        if: steps.ver.outputs.dockerhub_enabled == 'true' && inputs.dry_run != true
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ steps.ver.outputs.images }}
+          tags: |
+            type=raw,value=${{ steps.ver.outputs.version }}
+            type=raw,value=${{ steps.ver.outputs.minor }}
+            type=raw,value=latest
+            type=sha,prefix=sha-
+          labels: |
+            org.opencontainers.image.url=https://warmstash.com/mcp/
+            org.opencontainers.image.documentation=https://warmstash.com/mcp/
+            org.opencontainers.image.source=https://github.com/warmstash/mcp
+            org.opencontainers.image.vendor=WarmStash
+            org.opencontainers.image.licenses=Apache-2.0
+            io.modelcontextprotocol.server.name=io.github.warmstash/mcp
+
+      - name: Build and push multi-arch image
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: ${{ inputs.dry_run != true }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: mode=max
+          sbom: true
+
+      - name: Attest build provenance
+        if: inputs.dry_run != true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f7822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/warmstash/mcp
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+      - name: Sync Docker Hub README description (optional)
+        if: steps.ver.outputs.dockerhub_enabled == 'true' && inputs.dry_run != true
+        uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa # v5.0.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: ${{ secrets.DOCKERHUB_USERNAME }}/mcp
+          short-description: "Local MCP server for WarmStash CI forensics, runner comparison, rightsizing, and cache ROI."
+          readme-filepath: ./packaging/docker/README.md
