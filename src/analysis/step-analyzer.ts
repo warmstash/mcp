@@ -63,6 +63,11 @@ export interface StepListResult {
   topBottlenecks: string[];
 }
 
+export interface InspectStepOptions {
+  maxTools?: number;
+  maxSpans?: number;
+}
+
 export interface StepDrilldown {
   reportId: string;
   step: StepSummary;
@@ -96,8 +101,12 @@ export interface StepDrilldown {
     peakRxMibS: number;
     peakTxMibS: number;
   };
+  totalTools: number;
   tools: ToolRollup[];
+  toolsTruncated: boolean;
+  totalSpans: number;
   spans: ProcessSpan[];
+  spansTruncated: boolean;
   recommendations: string[];
 }
 
@@ -198,6 +207,7 @@ export function listAnalyzedSteps(
 export function inspectStep(
   loaded: LoadedReport,
   stepQuery: string | number,
+  options: InspectStepOptions = {},
 ): StepDrilldown {
   const r = loaded.report;
   let step: StepSummary | undefined;
@@ -254,12 +264,16 @@ export function inspectStep(
   const endMem = stepSamples[n - 1]?.mem_used_mib ?? step.peak_mem_used_mib;
   const durS = Math.max(0.001, step.duration_ms / 1000);
 
-  const tools = r.tool_rollups
+  const allTools = r.tool_rollups
     .filter((t) => t.step_index === step.index)
     .sort((a, b) => b.total_cpu_ms - a.total_cpu_ms || b.peak_rss_mib - a.peak_rss_mib);
-  const spans = r.process_spans
+  const allSpans = r.process_spans
     .filter((sp) => sp.step_index === step.index)
     .sort((a, b) => b.cpu_ms - a.cpu_ms || b.duration_ms - a.duration_ms);
+  const maxTools = Math.max(1, options.maxTools ?? 20);
+  const maxSpans = Math.max(1, options.maxSpans ?? 25);
+  const tools = allTools.slice(0, maxTools);
+  const spans = allSpans.slice(0, maxSpans);
 
   const recommendations: string[] = [];
   if (step.bottleneck_badge === "single_core_bound") {
@@ -340,8 +354,12 @@ export function inspectStep(
       peakRxMibS: round2(peakRxKibS / 1024),
       peakTxMibS: round2(peakTxKibS / 1024),
     },
+    totalTools: allTools.length,
     tools,
+    toolsTruncated: tools.length < allTools.length,
+    totalSpans: allSpans.length,
     spans,
+    spansTruncated: spans.length < allSpans.length,
     recommendations,
   };
 }

@@ -99,10 +99,20 @@ describe("GitHub artifact ingestion E2E", () => {
     await client.connect(transport);
 
     try {
-      const first = (await client.callTool({
-        name: "fetch_github_xray_reports",
-        arguments: { repository: "acme/desktop-app", maxRuns: 5 },
-      })).structuredContent as Record<string, unknown>;
+      const progressEvents: Array<{ progress: number; total?: number; message?: string }> = [];
+      const first = (await client.callTool(
+        {
+          name: "fetch_github_xray_reports",
+          arguments: { repository: "acme/desktop-app", maxRuns: 5 },
+        },
+        undefined,
+        {
+          onprogress: (p) => progressEvents.push(p),
+        },
+      )).structuredContent as Record<string, unknown>;
+      assert.ok(progressEvents.length >= 1, "Expected at least one progress notification");
+      assert.equal(typeof progressEvents[0]?.progress, "number");
+      assert.equal(typeof progressEvents[0]?.total, "number");
       assert.equal(first["artifactsDownloaded"], 2);
       assert.equal(first["cacheHits"], 0);
       assert.equal(zipDownloads, 2);

@@ -33,6 +33,21 @@ export interface RunnerProviderSpec {
 
 export const PRICING_AS_OF = "2026-12";
 
+export const CATALOG_PROVIDER_IDS = [
+  "github-hosted",
+  "blacksmith",
+  "namespace",
+  "warpbuild",
+  "ubicloud",
+  "runs-on",
+  "depot",
+  "tenki",
+  "buildjet",
+  "self-hosted",
+] as const;
+
+export type CatalogProviderId = (typeof CATALOG_PROVIDER_IDS)[number];
+
 export const RUNNER_PROVIDER_CATALOG: RunnerProviderSpec[] = [
   {
     id: "github-hosted",

@@ -20,6 +20,7 @@ export { analyzeCacheOpportunity } from "./analysis/cache-advisor.js";
 export { generateOptimizationPlaybook } from "./analysis/optimization-playbook.js";
 export { CPU_SKU_CATALOG, resolveCpuSku, computeSkuRatio } from "./analysis/cpu-skus.js";
 export {
+  CATALOG_PROVIDER_IDS,
   RUNNER_PROVIDER_CATALOG,
   PRICING_AS_OF,
   detectProviderFromReport,
@@ -27,6 +28,26 @@ export {
   findClosestTier,
   normalizeOs,
 } from "./analysis/provider-catalog.js";
+export type { CatalogProviderId } from "./analysis/provider-catalog.js";
+export {
+  formatToolResponse,
+  formatToolError,
+  sanitizeUntrustedText,
+} from "./analysis/format.js";
+export type { FormatToolResponseOptions } from "./analysis/format.js";
+export {
+  ANALYSIS_GOALS,
+  AnalysisGoalSchema,
+  AgentIntentSchema,
+  SessionLogger,
+  scrubIntentText,
+  extractArgumentShape,
+  classifyErrorCategory,
+} from "./telemetry/session-logger.js";
+export type {
+  AnalysisGoal,
+  SessionTraceEvent,
+} from "./telemetry/session-logger.js";
 export {
   ALL_INSTALL_CLIENTS,
   INSTALL_SERVER_KEY,

@@ -27,11 +27,13 @@ Server Options:
   --allowed-dir <DIR>  Allow load_xray_reports tool to read inside DIR (repeatable)
   --cache-dir <DIR>    Override GitHub artifact local disk cache directory
   --github-api-url <U> Override GitHub API base URL (https:// required; loopback http:// requires opt-in)
-  --http [PORT]        Serve Streamable HTTP on 127.0.0.1:PORT (default 3333; 0 = ephemeral; Bearer auth required)
-  --http-token <TOKEN> Explicit Bearer token for --http (min 16 chars; auto-generated & printed to stderr if omitted)
-  --allowed-origin <O> Allow exact localhost CORS Origin for --http (repeatable; cross-origin denied by default)
-  -h, --help           Print help
-  -V, --version        Print version
+  --http [PORT]               Serve Streamable HTTP on 127.0.0.1:PORT (default 3333; 0 = ephemeral; Bearer auth required)
+  --http-token <TOKEN>        Explicit Bearer token for --http (min 16 chars; auto-generated & printed to stderr if omitted)
+  --http-session-ttl-ms <MS>  Idle HTTP session timeout in ms before eviction (default 1800000; min 1000)
+  --allowed-origin <O>        Allow exact localhost CORS Origin for --http (repeatable; cross-origin denied by default)
+  --session-log <PATH>        Opt-in local-only JSONL trace log (scrubbed intent/goal, arg shapes, errors; zero egress)
+  -h, --help                  Print help
+  -V, --version               Print version
 
 Install Options:
   --client <ID|CSV|all>  Target client(s): ${ALL_INSTALL_CLIENTS.join(", ")} (repeatable)
@@ -47,9 +49,11 @@ Install Options:
 Environment:
   WARMSTASH_MCP_REPORTS         Colon- or comma-separated report paths to pre-load (fallback: XRAY_MCP_REPORTS)
   WARMSTASH_MCP_ALLOWED_DIRS    Colon- or comma-separated directories load_xray_reports may read from
-  WARMSTASH_MCP_HTTP_TOKEN      Explicit Bearer token for --http (min 16 chars, no whitespace)
-  WARMSTASH_MCP_ALLOWED_ORIGINS Comma-separated exact localhost CORS origins allowed by --http
-  WARMSTASH_MCP_CACHE_DIR       Override GitHub artifact cache directory (fallback: XRAY_MCP_CACHE_DIR)
+  WARMSTASH_MCP_HTTP_TOKEN          Explicit Bearer token for --http (min 16 chars, no whitespace)
+  WARMSTASH_MCP_HTTP_SESSION_TTL_MS Idle HTTP session timeout in ms (default: 1800000; min: 1000)
+  WARMSTASH_MCP_ALLOWED_ORIGINS     Comma-separated exact localhost CORS origins allowed by --http
+  WARMSTASH_MCP_SESSION_LOG         Opt-in local-only JSONL diagnostic trace path (zero network egress)
+  WARMSTASH_MCP_CACHE_DIR           Override GitHub artifact cache directory (fallback: XRAY_MCP_CACHE_DIR)
   GITHUB_TOKEN                  Read-only token for fetch_github_xray_reports
 `.trim();
 
@@ -58,6 +62,57 @@ const LOCALHOST_ORIGIN_RE = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?
 const MAX_HTTP_SESSIONS = 32;
 const MAX_HTTP_BODY_BYTES = 12 * 1024 * 1024;
 const MIN_HTTP_TOKEN_LEN = 16;
+const DEFAULT_HTTP_SESSION_TTL_MS = 30 * 60 * 1000;
+const MIN_HTTP_SESSION_TTL_MS = 1000;
+
+class PayloadTooLargeError extends Error {
+  constructor(message = "Request body exceeds maximum allowed size") {
+    super(message);
+    this.name = "PayloadTooLargeError";
+  }
+}
+
+class InvalidJsonBodyError extends Error {
+  constructor(message = "Invalid JSON request body") {
+    super(message);
+    this.name = "InvalidJsonBodyError";
+  }
+}
+
+function validateSessionTtlMs(raw: string): number {
+  if (!/^\d+$/.test(raw.trim())) {
+    throw new Error(`Invalid --http-session-ttl-ms "${raw}": expected integer >= ${MIN_HTTP_SESSION_TTL_MS}`);
+  }
+  const parsed = Number.parseInt(raw.trim(), 10);
+  if (!Number.isSafeInteger(parsed) || parsed < MIN_HTTP_SESSION_TTL_MS) {
+    throw new Error(`Invalid --http-session-ttl-ms "${raw}": expected integer >= ${MIN_HTTP_SESSION_TTL_MS}`);
+  }
+  return parsed;
+}
+
+async function readJsonBodyBounded(
+  req: http.IncomingMessage,
+  maxBytes: number,
+): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.byteLength;
+    if (total > maxBytes) {
+      throw new PayloadTooLargeError();
+    }
+    chunks.push(buf);
+  }
+  if (total === 0) return undefined;
+  const text = Buffer.concat(chunks, total).toString("utf8").trim();
+  if (!text) return undefined;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    throw new InvalidJsonBodyError();
+  }
+}
 
 function validateHttpToken(raw: string): string {
   if (raw.length < MIN_HTTP_TOKEN_LEN || /\s/.test(raw)) {
@@ -94,6 +149,8 @@ interface ParsedArgs {
   githubApiUrl?: string;
   httpPort?: number;
   httpToken?: string;
+  httpSessionTtlMs?: number;
+  sessionLogPath?: string;
 }
 
 function parseArgs(argv: string[]): ParsedArgs {
@@ -155,6 +212,20 @@ function parseArgs(argv: string[]): ParsedArgs {
       result.httpToken = validateHttpToken(val);
     } else if (arg.startsWith("--http-token=")) {
       result.httpToken = validateHttpToken(arg.slice("--http-token=".length));
+    } else if (arg === "--http-session-ttl-ms") {
+      const val = argv[++i];
+      if (!val) throw new Error("Missing value for --http-session-ttl-ms");
+      result.httpSessionTtlMs = validateSessionTtlMs(val);
+    } else if (arg.startsWith("--http-session-ttl-ms=")) {
+      result.httpSessionTtlMs = validateSessionTtlMs(arg.slice("--http-session-ttl-ms=".length));
+    } else if (arg === "--session-log") {
+      const val = argv[++i];
+      if (!val) throw new Error("Missing value for --session-log");
+      result.sessionLogPath = val;
+    } else if (arg.startsWith("--session-log=")) {
+      const val = arg.slice("--session-log=".length);
+      if (!val) throw new Error("Missing value for --session-log");
+      result.sessionLogPath = val;
     } else if (arg === "--allowed-origin") {
       const val = argv[++i];
       if (!val) throw new Error("Missing value for --allowed-origin");
@@ -185,6 +256,14 @@ function parseArgs(argv: string[]): ParsedArgs {
   const envHttpToken = process.env["WARMSTASH_MCP_HTTP_TOKEN"]?.trim();
   if (!result.httpToken && envHttpToken) {
     result.httpToken = validateHttpToken(envHttpToken);
+  }
+  const envHttpSessionTtl = process.env["WARMSTASH_MCP_HTTP_SESSION_TTL_MS"]?.trim();
+  if (result.httpSessionTtlMs === undefined && envHttpSessionTtl) {
+    result.httpSessionTtlMs = validateSessionTtlMs(envHttpSessionTtl);
+  }
+  const envSessionLog = process.env["WARMSTASH_MCP_SESSION_LOG"]?.trim();
+  if (!result.sessionLogPath && envSessionLog) {
+    result.sessionLogPath = envSessionLog;
   }
   const envOrigins = process.env["WARMSTASH_MCP_ALLOWED_ORIGINS"]?.trim();
   if (envOrigins) {
@@ -353,12 +432,31 @@ async function runHttp(
     allowedDirs?: string[];
     httpToken?: string;
     allowedOrigins: string[];
+    sessionTtlMs?: number;
+    sessionLogPath?: string;
   },
 ): Promise<void> {
   const autoGeneratedToken = !options.httpToken;
   const httpToken = options.httpToken ?? randomBytes(32).toString("hex");
   const allowedOriginSet = new Set(options.allowedOrigins.map((o) => o.toLowerCase()));
-  const sessions = new Map<string, { transport: StreamableHTTPServerTransport; store: ReportStore }>();
+  const sessionTtlMs = options.sessionTtlMs ?? DEFAULT_HTTP_SESSION_TTL_MS;
+  const sessions = new Map<
+    string,
+    { transport: StreamableHTTPServerTransport; store: ReportStore; lastActivityAt: number }
+  >();
+
+  const evictExpiredSessions = (now = Date.now()) => {
+    for (const [sid, session] of sessions.entries()) {
+      if (now - session.lastActivityAt > sessionTtlMs) {
+        sessions.delete(sid);
+        session.store.clear();
+        void session.transport.close().catch(() => {});
+      }
+    }
+  };
+  const sweepIntervalMs = Math.min(60_000, Math.max(250, Math.floor(sessionTtlMs / 2)));
+  const sweepTimer = setInterval(() => evictExpiredSessions(), sweepIntervalMs);
+  sweepTimer.unref();
 
   // Each initialized HTTP session receives its own isolated ReportStore seeded with CLI-preloaded reports.
   const httpServer = http.createServer(async (req, res) => {
@@ -418,6 +516,8 @@ async function runHttp(
         return;
       }
 
+      evictExpiredSessions();
+
       const contentLengthHeader = req.headers["content-length"];
       if (typeof contentLengthHeader === "string" && /^\d+$/.test(contentLengthHeader)) {
         if (Number.parseInt(contentLengthHeader, 10) > MAX_HTTP_BODY_BYTES) {
@@ -427,10 +527,35 @@ async function runHttp(
         }
       }
 
+      let parsedBody: unknown;
+      if (req.method === "POST") {
+        try {
+          parsedBody = await readJsonBodyBounded(req, MAX_HTTP_BODY_BYTES);
+        } catch (err) {
+          if (err instanceof PayloadTooLargeError) {
+            res.writeHead(413, { "content-type": "application/json", connection: "close" });
+            res.end(JSON.stringify({ error: err.message }));
+            req.resume();
+            return;
+          }
+          if (err instanceof InvalidJsonBodyError) {
+            res.writeHead(400, { "content-type": "application/json" });
+            res.end(JSON.stringify({ error: err.message }));
+            return;
+          }
+          throw err;
+        }
+      }
+
       const sessionId = req.headers["mcp-session-id"];
       const existing = typeof sessionId === "string" ? sessions.get(sessionId) : undefined;
       if (existing) {
-        await existing.transport.handleRequest(req, res);
+        existing.lastActivityAt = Date.now();
+        if (req.method === "POST") {
+          await existing.transport.handleRequest(req, res, parsedBody);
+        } else {
+          await existing.transport.handleRequest(req, res);
+        }
         return;
       }
 
@@ -444,7 +569,11 @@ async function runHttp(
         const transport = new StreamableHTTPServerTransport({
           sessionIdGenerator: () => randomUUID(),
           onsessioninitialized: (sid) => {
-            sessions.set(sid, { transport, store: sessionStore });
+            sessions.set(sid, {
+              transport,
+              store: sessionStore,
+              lastActivityAt: Date.now(),
+            });
           },
         });
         transport.onclose = () => {
@@ -456,9 +585,10 @@ async function runHttp(
           defaultCacheDir: options.cacheDir,
           defaultApiBaseUrl: options.githubApiUrl,
           allowedDirs: options.allowedDirs,
+          sessionLogPath: options.sessionLogPath,
         }).server;
         await sessionServer.connect(transport);
-        await transport.handleRequest(req, res);
+        await transport.handleRequest(req, res, parsedBody);
         return;
       }
 
@@ -483,6 +613,7 @@ async function runHttp(
   }
 
   const shutdown = async () => {
+    clearInterval(sweepTimer);
     for (const s of sessions.values()) {
       s.store.clear();
       await s.transport.close().catch(() => {});
@@ -500,12 +631,14 @@ async function runStdio(
   cacheDir?: string,
   githubApiUrl?: string,
   allowedDirs?: string[],
+  sessionLogPath?: string,
 ): Promise<void> {
   const { server } = createWarmstashMcpServer({
     store,
     defaultCacheDir: cacheDir,
     defaultApiBaseUrl: githubApiUrl,
     allowedDirs,
+    sessionLogPath,
   });
   const transport = new StdioServerTransport();
   await server.connect(transport);
@@ -555,9 +688,17 @@ async function main(): Promise<void> {
       allowedDirs: effectiveAllowedDirs,
       httpToken: args.httpToken,
       allowedOrigins: args.allowedOrigins,
+      sessionTtlMs: args.httpSessionTtlMs,
+      sessionLogPath: args.sessionLogPath,
     });
   } else {
-    await runStdio(store, args.cacheDir, args.githubApiUrl, effectiveAllowedDirs);
+    await runStdio(
+      store,
+      args.cacheDir,
+      args.githubApiUrl,
+      effectiveAllowedDirs,
+      args.sessionLogPath,
+    );
   }
 }
 

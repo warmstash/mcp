@@ -129,12 +129,56 @@ export class ReportStore {
   require(idOrAlias: string): LoadedReport {
     const entry = this.get(idOrAlias);
     if (!entry) {
+      if (this.size === 0) {
+        throw new Error(
+          `Report "${idOrAlias}" not found because no X-Ray reports are loaded. Call load_xray_reports (with a local .json/.zip/dir path or inlineJson) or fetch_github_xray_reports (with repository: 'owner/repo') first.`,
+        );
+      }
       const known = this.list().map((r) => r.id).slice(0, 8);
-      const hint =
-        known.length > 0 ? ` Loaded IDs: ${known.join(", ")}` : " No reports are currently loaded.";
-      throw new Error(`Report "${idOrAlias}" not found.${hint}`);
+      throw new Error(
+        `Report "${idOrAlias}" not found. Call list_reports to inspect all ${this.size} loaded report(s). Loaded IDs: ${known.join(", ")}`,
+      );
     }
     return entry;
+  }
+
+  remove(idOrAlias: string): LoadedReport | undefined {
+    const entry = this.get(idOrAlias);
+    if (!entry) return undefined;
+    this.items.delete(entry.id);
+    for (const [alias, targetId] of this.aliases.entries()) {
+      if (targetId === entry.id) {
+        this.aliases.delete(alias);
+      }
+    }
+    for (const [hash, targetId] of this.contentHashes.entries()) {
+      if (targetId === entry.id) {
+        this.contentHashes.delete(hash);
+      }
+    }
+    return entry;
+  }
+
+  removeMany(ids?: string[]): { removedIds: string[]; notFound: string[] } {
+    if (!ids || ids.length === 0) {
+      const removedIds = Array.from(this.items.keys());
+      this.clear();
+      return { removedIds, notFound: [] };
+    }
+    const removedIds: string[] = [];
+    const notFound: string[] = [];
+    const seen = new Set<string>();
+    for (const id of ids) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const removed = this.remove(id);
+      if (removed) {
+        removedIds.push(removed.id);
+      } else {
+        notFound.push(id);
+      }
+    }
+    return { removedIds, notFound };
   }
 
   resolveMany(ids?: string[]): LoadedReport[] {

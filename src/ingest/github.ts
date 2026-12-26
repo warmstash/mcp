@@ -227,6 +227,12 @@ function assertSafeCachePath(cacheDir: string, targetPath: string): string {
   return path.join(realParent, path.basename(targetPath));
 }
 
+export interface FetchGithubProgress {
+  completed: number;
+  total: number;
+  message: string;
+}
+
 export interface FetchGithubOptions {
   repository: string;
   token?: string;
@@ -240,7 +246,36 @@ export interface FetchGithubOptions {
   cacheDir?: string;
   useCache?: boolean;
   timeoutMs?: number;
+  concurrency?: number;
+  signal?: AbortSignal;
+  onProgress?: (progress: FetchGithubProgress) => void | Promise<void>;
   fetchImpl?: typeof fetch;
+}
+
+function combineSignals(timeoutMs: number, signal?: AbortSignal): AbortSignal {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([timeoutSignal, signal]) : timeoutSignal;
+}
+
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T, idx: number) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const results: Array<R | undefined> = Array.from({ length: items.length });
+  let nextIdx = 0;
+  const workerCount = Math.min(Math.max(1, limit), items.length);
+  const workers = Array.from({ length: workerCount }, async () => {
+    for (;;) {
+      const idx = nextIdx;
+      nextIdx += 1;
+      if (idx >= items.length) break;
+      results[idx] = await fn(items[idx]!, idx);
+    }
+  });
+  await Promise.all(workers);
+  return results as R[];
 }
 
 export interface FetchedGithubReport {
@@ -321,9 +356,11 @@ async function fetchJson<T>(
   baseHeaders: Record<string, string>,
   timeoutMs: number,
   allowInsecureLoopback: boolean,
+  signal?: AbortSignal,
 ): Promise<T> {
   let currentUrl = url;
   for (let hop = 0; hop < MAX_REDIRECT_HOPS; hop++) {
+    signal?.throwIfAborted();
     const parsed = await validateRemoteUrl(currentUrl, "GitHub API", allowInsecureLoopback);
     const headers: Record<string, string> = { ...baseHeaders };
     if (token && parsed.origin === allowedAuthOrigin) {
@@ -335,7 +372,7 @@ async function fetchJson<T>(
       method: "GET",
       headers,
       redirect: "manual",
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: combineSignals(timeoutMs, signal),
     });
     if (res.status >= 300 && res.status < 400) {
       const location = res.headers.get("location");
@@ -366,10 +403,12 @@ async function fetchZipSafely(
   token: string | null,
   timeoutMs: number,
   allowInsecureLoopback: boolean,
+  signal?: AbortSignal,
 ): Promise<Buffer> {
   let currentUrl = url;
 
   for (let hop = 0; hop < MAX_REDIRECT_HOPS; hop++) {
+    signal?.throwIfAborted();
     const parsed = await validateRemoteUrl(currentUrl, "artifact download", allowInsecureLoopback);
     const headers: Record<string, string> = {
       Accept: "application/vnd.github+json",
@@ -383,7 +422,7 @@ async function fetchZipSafely(
       method: "GET",
       headers,
       redirect: "manual",
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: combineSignals(timeoutMs, signal),
     });
     if (res.status >= 300 && res.status < 400) {
       const location = res.headers.get("location");
@@ -462,11 +501,15 @@ export async function fetchGithubXrayReports(
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? 15_000;
   const maxRuns = Math.min(Math.max(options.maxRuns ?? 10, 1), 50);
+  const concurrency = Math.min(Math.max(Math.trunc(options.concurrency ?? 4), 1), 8);
   const useCache = options.useCache ?? true;
+  const signal = options.signal;
   const cacheDir = options.cacheDir ?? resolveDefaultCacheDir();
   const artifactMatches = options.artifactNamePattern
     ? compileSafePatternMatcher(options.artifactNamePattern)
     : (name: string) => name.toLowerCase().includes("xray");
+
+  signal?.throwIfAborted();
 
   const baseHeaders: Record<string, string> = {
     Accept: "application/vnd.github+json",
@@ -474,7 +517,6 @@ export async function fetchGithubXrayReports(
     "User-Agent": "warmstash-mcp/0.1",
   };
 
-  const warnings: string[] = [];
   let runs: RawRun[] = [];
   if (options.runId) {
     const safeRunId = validatePositiveSafeInt(options.runId, "runId");
@@ -486,6 +528,7 @@ export async function fetchGithubXrayReports(
       baseHeaders,
       timeoutMs,
       allowInsecureLoopback,
+      signal,
     );
     runs = [single];
   } else {
@@ -503,6 +546,7 @@ export async function fetchGithubXrayReports(
       baseHeaders,
       timeoutMs,
       allowInsecureLoopback,
+      signal,
     );
     runs = listResp.workflow_runs ?? [];
     if (options.workflow) {
@@ -516,18 +560,44 @@ export async function fetchGithubXrayReports(
     runs = runs.slice(0, maxRuns);
   }
 
-  const reports: FetchedGithubReport[] = [];
-  let artifactsDownloaded = 0;
-  let cacheHits = 0;
+  const totalRuns = Math.max(1, runs.length);
+  await options.onProgress?.({
+    completed: 0,
+    total: totalRuns,
+    message: `Listed ${runs.length} run(s) for ${repo}`,
+  });
 
-  for (const run of runs) {
+  interface PerRunResult {
+    reports: FetchedGithubReport[];
+    warnings: string[];
+    artifactsDownloaded: number;
+    cacheHits: number;
+  }
+
+  let completedRuns = 0;
+  const perRunResults = await mapWithConcurrency(runs, concurrency, async (run): Promise<PerRunResult> => {
+    signal?.throwIfAborted();
+    const runOut: PerRunResult = {
+      reports: [],
+      warnings: [],
+      artifactsDownloaded: 0,
+      cacheHits: 0,
+    };
+
     let runId: number;
     try {
       runId = validatePositiveSafeInt(run.id, "run.id");
     } catch (err) {
-      warnings.push(`Skipped run with invalid ID: ${err instanceof Error ? err.message : String(err)}`);
-      continue;
+      runOut.warnings.push(`Skipped run with invalid ID: ${err instanceof Error ? err.message : String(err)}`);
+      completedRuns += 1;
+      await options.onProgress?.({
+        completed: completedRuns,
+        total: totalRuns,
+        message: `Skipped invalid run (${completedRuns}/${totalRuns})`,
+      });
+      return runOut;
     }
+
     let artifacts: RawArtifact[] = [];
     try {
       const artResp = await fetchJson<{ artifacts?: RawArtifact[] }>(
@@ -538,17 +608,33 @@ export async function fetchGithubXrayReports(
         baseHeaders,
         timeoutMs,
         allowInsecureLoopback,
+        signal,
       );
       artifacts = (artResp.artifacts ?? []).filter(
         (a) => !a.expired && artifactMatches(a.name),
       );
     } catch (err) {
-      warnings.push(
+      if (signal?.aborted) throw err;
+      runOut.warnings.push(
         `Run ${runId}: failed listing artifacts (${err instanceof Error ? err.message : String(err)})`,
       );
-      continue;
+      completedRuns += 1;
+      await options.onProgress?.({
+        completed: completedRuns,
+        total: totalRuns,
+        message: `Inspected run ${runId} (${completedRuns}/${totalRuns})`,
+      });
+      return runOut;
     }
-    if (artifacts.length === 0) continue;
+    if (artifacts.length === 0) {
+      completedRuns += 1;
+      await options.onProgress?.({
+        completed: completedRuns,
+        total: totalRuns,
+        message: `Inspected run ${runId} (${completedRuns}/${totalRuns})`,
+      });
+      return runOut;
+    }
 
     let jobs: RawJob[] = [];
     try {
@@ -560,20 +646,23 @@ export async function fetchGithubXrayReports(
         baseHeaders,
         timeoutMs,
         allowInsecureLoopback,
+        signal,
       );
       jobs = jobsResp.jobs ?? [];
     } catch (err) {
-      warnings.push(
+      if (signal?.aborted) throw err;
+      runOut.warnings.push(
         `Run ${runId}: jobs metadata unavailable (${err instanceof Error ? err.message : String(err)})`,
       );
     }
 
     for (const artifact of artifacts) {
+      signal?.throwIfAborted();
       let artifactId: number;
       try {
         artifactId = validatePositiveSafeInt(artifact.id, "artifact.id");
       } catch (err) {
-        warnings.push(`Run ${runId}: skipped artifact with invalid ID (${err instanceof Error ? err.message : String(err)})`);
+        runOut.warnings.push(`Run ${runId}: skipped artifact with invalid ID (${err instanceof Error ? err.message : String(err)})`);
         continue;
       }
       const cacheFile = buildCacheFilePath(cacheDir, repo, runId, artifactId);
@@ -587,13 +676,13 @@ export async function fetchGithubXrayReports(
               enrichment: ReportEnrichment;
             };
             const parsedReport = parseXrayReport(cached.report, safeReadPath);
-            reports.push({
+            runOut.reports.push({
               source: cached.source,
               report: parsedReport,
               enrichment: cached.enrichment,
               fromCache: true,
             });
-            cacheHits += 1;
+            runOut.cacheHits += 1;
             continue;
           }
         } catch {
@@ -612,8 +701,9 @@ export async function fetchGithubXrayReports(
           token,
           timeoutMs,
           allowInsecureLoopback,
+          signal,
         );
-        artifactsDownloaded += 1;
+        runOut.artifactsDownloaded += 1;
         const entries = extractZipEntries(zipBuf, { jsonOnly: true });
         const jsonEntries = entries.filter((e) => e.name.toLowerCase().endsWith(".json"));
         let foundInArtifact = false;
@@ -665,18 +755,38 @@ export async function fetchGithubXrayReports(
               { encoding: "utf8", mode: 0o600 },
             );
           }
-          reports.push({ source, report, enrichment, fromCache: false });
+          runOut.reports.push({ source, report, enrichment, fromCache: false });
           foundInArtifact = true;
         }
         if (!foundInArtifact) {
-          warnings.push(`Artifact "${artifact.name}" (run ${run.id}) had no xray-report.json`);
+          runOut.warnings.push(`Artifact "${artifact.name}" (run ${run.id}) had no xray-report.json`);
         }
       } catch (err) {
-        warnings.push(
+        if (signal?.aborted) throw err;
+        runOut.warnings.push(
           `Artifact "${artifact.name}" (run ${run.id}): ${err instanceof Error ? err.message : String(err)}`,
         );
       }
     }
+
+    completedRuns += 1;
+    await options.onProgress?.({
+      completed: completedRuns,
+      total: totalRuns,
+      message: `Inspected run ${runId} (${completedRuns}/${totalRuns})`,
+    });
+    return runOut;
+  });
+
+  const reports: FetchedGithubReport[] = [];
+  const warnings: string[] = [];
+  let artifactsDownloaded = 0;
+  let cacheHits = 0;
+  for (const r of perRunResults) {
+    reports.push(...r.reports);
+    warnings.push(...r.warnings);
+    artifactsDownloaded += r.artifactsDownloaded;
+    cacheHits += r.cacheHits;
   }
 
   return {

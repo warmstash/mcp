@@ -1,4 +1,5 @@
 import type { LoadedReport } from "../schema/xray.js";
+import type { AnalysisGoal } from "../telemetry/session-logger.js";
 import { analyzeBuild, round2 } from "./build-analyzer.js";
 import { analyzeCacheOpportunity } from "./cache-advisor.js";
 import { compareRunnerProviders } from "./provider-comparator.js";
@@ -21,6 +22,7 @@ export interface PlaybookItem {
 export interface OptimizationPlaybook {
   reportsAnalyzed: number;
   runsPerMonth: number;
+  goal?: AnalysisGoal;
   baselineWallSeconds: number;
   baselineMonthlyComputeUsd: number;
   cacheVerdict: string;
@@ -31,7 +33,12 @@ export interface OptimizationPlaybook {
 
 export function generateOptimizationPlaybook(
   reports: LoadedReport[],
-  options: { runsPerMonth?: number; devHourlyRateUsd?: number; customRatePerMin?: number } = {},
+  options: {
+    runsPerMonth?: number;
+    devHourlyRateUsd?: number;
+    customRatePerMin?: number;
+    goal?: AnalysisGoal;
+  } = {},
 ): OptimizationPlaybook {
   if (reports.length === 0) {
     throw new Error("At least one X-Ray report is required to generate an optimization playbook.");
@@ -212,10 +219,35 @@ export function generateOptimizationPlaybook(
     });
   }
 
-  // Sort by reliability first, then monthly dollar impact / dev hours.
+  // Sort by reliability first, then apply optional goal preference or blended dollar/dev-hour score.
+  const goalCategoryPriority: Partial<Record<AnalysisGoal, PlaybookItem["category"]>> = {
+    evaluate_cache: "cache",
+    rightsize_runners: "rightsizing",
+    compare_providers: "provider",
+  };
+  const prioritizedCategory = options.goal ? goalCategoryPriority[options.goal] : undefined;
+
   rawItems.sort((a, b) => {
     if (a.category === "reliability" && b.category !== "reliability") return -1;
     if (b.category === "reliability" && a.category !== "reliability") return 1;
+    if (options.goal === "reduce_cost") {
+      return (
+        b.monthlyComputeSavingsUsd - a.monthlyComputeSavingsUsd ||
+        b.wallSecondsSavedPerRun - a.wallSecondsSavedPerRun
+      );
+    }
+    if (options.goal === "speed_up_ci") {
+      return (
+        b.wallSecondsSavedPerRun - a.wallSecondsSavedPerRun ||
+        b.monthlyComputeSavingsUsd - a.monthlyComputeSavingsUsd
+      );
+    }
+    if (prioritizedCategory) {
+      const aMatch = a.category === prioritizedCategory;
+      const bMatch = b.category === prioritizedCategory;
+      if (aMatch && !bMatch) return -1;
+      if (bMatch && !aMatch) return 1;
+    }
     const scoreA = a.monthlyComputeSavingsUsd + a.devHoursSavedPerMonth * (options.devHourlyRateUsd ?? 50);
     const scoreB = b.monthlyComputeSavingsUsd + b.devHoursSavedPerMonth * (options.devHourlyRateUsd ?? 50);
     return scoreB - scoreA || b.wallSecondsSavedPerRun - a.wallSecondsSavedPerRun;
@@ -223,13 +255,15 @@ export function generateOptimizationPlaybook(
 
   const items: PlaybookItem[] = rawItems.map((it, idx) => ({ rank: idx + 1, ...it }));
   const top = items[0];
-  const summary = top
+  const baseSummary = top
     ? `Generated ${items.length} ranked optimization(s) for ${runsPerMonth} runs/mo. Top priority: #1 ${top.title} (~${top.wallSecondsSavedPerRun}s/run, ~$${top.monthlyComputeSavingsUsd.toFixed(2)}/mo compute).`
     : "No major optimizations triggered; current job looks well-tuned.";
+  const summary = options.goal ? `Goal (${options.goal}): ${baseSummary}` : baseSummary;
 
   return {
     reportsAnalyzed: reports.length,
     runsPerMonth,
+    ...(options.goal ? { goal: options.goal } : {}),
     baselineWallSeconds: round2(refAnalysis.vitalSigns.wallMs / 1000),
     baselineMonthlyComputeUsd: round2(refAnalysis.provider.estimatedCostUsd * runsPerMonth),
     cacheVerdict: cache.verdict,

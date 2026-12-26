@@ -106,7 +106,7 @@ describe("MCP Streamable HTTP E2E", () => {
 
       try {
         const tools = await clientA.listTools();
-        assert.equal(tools.tools.length, 12);
+        assert.equal(tools.tools.length, 13);
 
         const fleetA0 = (await clientA.callTool({ name: "analyze_fleet", arguments: {} })).structuredContent as Record<string, unknown>;
         const fleetB0 = (await clientB.callTool({ name: "analyze_fleet", arguments: {} })).structuredContent as Record<string, unknown>;
@@ -172,6 +172,99 @@ describe("MCP Streamable HTTP E2E", () => {
       } finally {
         await client.close();
       }
+    } finally {
+      await stopServer(child);
+    }
+  });
+
+  it("evicts idle HTTP sessions after --http-session-ttl-ms and rejects oversized chunked bodies with 413", async () => {
+    const token = "ttl-chunk-test-token-0123456789ab";
+    const child = spawn(
+      process.execPath,
+      [CLI_PATH, "--http", "0", "--http-token", token, "--http-session-ttl-ms", "1000"],
+      { stdio: ["ignore", "pipe", "pipe"] },
+    );
+
+    try {
+      const { mcpUrl } = await waitForServer(child, false);
+
+      // Test idle TTL eviction.
+      const transport = new StreamableHTTPClientTransport(new URL(mcpUrl), {
+        requestInit: { headers: { Authorization: `Bearer ${token}` } },
+      });
+      const client = new Client({ name: "warmstash-mcp-e2e-ttl", version: "1.0.0" });
+      await client.connect(transport);
+      const sid = transport.sessionId;
+      assert.ok(sid && sid.length > 0, "Expected initialized mcp-session-id");
+
+      await new Promise((r) => setTimeout(r, 1400));
+
+      const staleStatus = await new Promise<number>((resolve, reject) => {
+        const u = new URL(mcpUrl);
+        const req = http.request(
+          {
+            hostname: u.hostname,
+            port: u.port,
+            path: u.pathname,
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json",
+              Accept: "application/json, text/event-stream",
+              "Mcp-Session-Id": sid,
+            },
+          },
+          (res) => {
+            res.resume();
+            res.on("end", () => resolve(res.statusCode ?? 0));
+          },
+        );
+        req.on("error", reject);
+        req.end(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }));
+      });
+      assert.equal(staleStatus, 400);
+
+      // Test oversized chunked body (no Content-Length header) -> 413.
+      const chunkStatus = await new Promise<number>((resolve, reject) => {
+        const u = new URL(mcpUrl);
+        let settled = false;
+        const finish = (code: number) => {
+          if (!settled) {
+            settled = true;
+            resolve(code);
+          }
+        };
+        const req = http.request(
+          {
+            hostname: u.hostname,
+            port: u.port,
+            path: u.pathname,
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json",
+              "Transfer-Encoding": "chunked",
+            },
+          },
+          (res) => {
+            res.resume();
+            res.on("end", () => finish(res.statusCode ?? 0));
+          },
+        );
+        req.on("error", (err) => {
+          const code = (err as NodeJS.ErrnoException).code;
+          if (!settled && code !== "EPIPE" && code !== "ECONNRESET") {
+            reject(err);
+          }
+        });
+        const chunk = Buffer.alloc(1024 * 1024, 0x61); // 1 MiB
+        for (let i = 0; i < 13; i++) {
+          if (settled || req.destroyed) break;
+          req.write(chunk);
+        }
+        if (!settled && !req.destroyed) req.end();
+      });
+      assert.equal(chunkStatus, 413);
     } finally {
       await stopServer(child);
     }

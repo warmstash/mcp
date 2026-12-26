@@ -39,7 +39,9 @@ function assertWithinAllowedDirs(targetRealPath: string, allowedDirs?: string[])
     }
   }
   if (!resolvedRoots.some((root) => isWithinRoot(targetRealPath, root))) {
-    throw new Error(`Path "${targetRealPath}" is outside allowed directories`);
+    throw new Error(
+      `Path "${targetRealPath}" is outside allowed directories. Pass a path inside the workspace or cache directory, provide raw JSON via inlineJson, or restart warmstash-mcp with --allowed-dir <dir>.`,
+    );
   }
 }
 

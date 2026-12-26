@@ -28,10 +28,12 @@ warmstash-mcp --reports ./xray-reports/        # pre-load local .json, .zip, or 
 warmstash-mcp --reports a.json --reports b.zip # repeatable
 warmstash-mcp --http 3333                      # Streamable HTTP on http://127.0.0.1:3333/mcp (Bearer token printed to stderr)
 warmstash-mcp --http 3333 --http-token "$TOK" --allowed-origin http://127.0.0.1:5173
+warmstash-mcp --http 3333 --http-session-ttl-ms 1800000 # idle session eviction timeout (default 30 min)
+warmstash-mcp --session-log ./mcp-trace.jsonl  # opt-in local-only JSONL diagnostics (zero network egress)
 warmstash-mcp --cache-dir ~/.cache/warmstash-mcp # override GitHub artifact cache dir
 ```
 
-Environment variables: `WARMSTASH_MCP_REPORTS` (fallback `XRAY_MCP_REPORTS`), `WARMSTASH_MCP_ALLOWED_DIRS`, `WARMSTASH_MCP_HTTP_TOKEN` (explicit Bearer token for `--http`, min 16 chars; auto-generated and printed to stderr when omitted), `WARMSTASH_MCP_ALLOWED_ORIGINS` (comma-separated exact localhost CORS origins allowed by `--http`; cross-origin requests are denied by default), `WARMSTASH_MCP_CACHE_DIR` (fallback `XRAY_MCP_CACHE_DIR`), `GITHUB_TOKEN` (or `GH_TOKEN` / `gh auth token` CLI fallback).
+Environment variables: `WARMSTASH_MCP_REPORTS` (fallback `XRAY_MCP_REPORTS`), `WARMSTASH_MCP_ALLOWED_DIRS`, `WARMSTASH_MCP_HTTP_TOKEN` (explicit Bearer token for `--http`, min 16 chars; auto-generated and printed to stderr when omitted), `WARMSTASH_MCP_HTTP_SESSION_TTL_MS` (idle HTTP session timeout in ms, default `1800000`), `WARMSTASH_MCP_ALLOWED_ORIGINS` (comma-separated exact localhost CORS origins allowed by `--http`; cross-origin requests are denied by default), `WARMSTASH_MCP_SESSION_LOG` (opt-in local-only JSONL diagnostic trace path; zero telemetry leaves your machine), `WARMSTASH_MCP_CACHE_DIR` (fallback `XRAY_MCP_CACHE_DIR`), `GITHUB_TOKEN` (or `GH_TOKEN` / `gh auth token` CLI fallback).
 
 ## One-Click & Local Install
 
@@ -209,22 +211,25 @@ docker mcp catalog server add boazberman/warmstash-mcp --server docker://boazber
 2. Make `warmstash/mcp` public on GitHub when ready (`gh repo edit warmstash/mcp --visibility public`).
 3. Commit/push your changes and push tag `v0.1.0`.
 
-## Tools (12)
+## Tools (13)
 
 | Tool | Purpose |
 | :--- | :--- |
 | `load_xray_reports` | Load local `.json`, `.zip`, directories, or inline JSON into the session store |
-| `fetch_github_xray_reports` | Download X-Ray artifacts from GitHub Actions + Jobs API enrichment + disk cache |
-| `list_reports` | List and filter loaded reports by provider, repo, workflow, job, SKU, or failed status |
-| `analyze_build` | Deep single-report metadata, hardware, storage, vital signs, Amdahl, forensics, and findings |
-| `analyze_steps` | Rank/filter steps or drill into one step's 1 Hz concurrency histogram, memory trajectory, and tools |
-| `analyze_machine_sizing` | Simulate smaller/larger vCPU/RAM tiers with Amdahl scaling and hard OOM/disk safety gates |
-| `compare_runner_providers` | Empirical + what-if comparison across runner providers + matrix bake-off YAML generator |
+| `fetch_github_xray_reports` | Download X-Ray artifacts from GitHub Actions + Jobs API enrichment + disk cache (with progress & cancellation) |
+| `list_reports` | List and filter loaded reports with `limit`/`offset` pagination |
+| `clear_reports` | Remove specific report IDs/aliases or clear the entire session store |
+| `analyze_build` | Deep single-report metadata, hardware, storage, vital signs, Amdahl, forensics, and findings (`detail`: `concise`/`detailed`) |
+| `analyze_steps` | Rank/filter steps or drill into one step's 1 Hz concurrency histogram, memory trajectory, and bounded tool/span rollups |
+| `analyze_machine_sizing` | Simulate smaller/larger vCPU/RAM tiers with Amdahl scaling and hard OOM/disk safety gates (`detail`: `concise`/`detailed`) |
+| `compare_runner_providers` | Empirical + what-if comparison across runner providers; optional matrix bake-off YAML (`includeBenchmarkWorkflow`) |
 | `compare_runs` | SKU-normalized pair or cohort A/B diff with provider/kernel mismatch checks and attribution |
-| `analyze_fleet` | Aggregate SKU lottery variance, provider/kernel mix, steal/OOM/failure rates, and chronic bottlenecks |
-| `analyze_cache_opportunity` | Honest cache forensics, Amdahl-bounded WarmStash ROI, migration YAML, and `@warmstash/init` CLI |
-| `generate_optimization_playbook` | Single deduplicated, dollar/time-ranked optimization plan across reliability, cache, sizing, and infra |
-| `get_runner_catalog` | Inspect embedded runner provider tiers, pricing snapshot (`2026-12`), and CPU SKU profiles |
+| `analyze_fleet` | Aggregate SKU lottery variance, provider/kernel mix, steal/OOM/failure rates, and chronic bottlenecks (`detail`: `concise`/`detailed`) |
+| `analyze_cache_opportunity` | Honest cache forensics, Amdahl-bounded WarmStash ROI, migration YAML, and `@warmstash/init` CLI (`detail`: `concise`/`detailed`) |
+| `generate_optimization_playbook` | Single deduplicated, impact-ranked optimization plan (supports optional `goal` ranking preference) |
+| `get_runner_catalog` | Inspect embedded runner provider tiers, pricing snapshot (`2026-12`), and optional CPU SKU profiles (`detail`: `concise`/`detailed`) |
+
+Analysis tools accept optional `goal` (closed enum used to tailor highlights/playbook ranking) and `intent` (short generic task summary, scrubbed before writing to opt-in local `--session-log` JSONL). Nothing is uploaded over the network.
 
 ## Resources (4) & Prompts (4)
 
