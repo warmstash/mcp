@@ -173,6 +173,34 @@ Build a single-file desktop extension bundle with `npm run pack:mcpb` (`dist/war
 }
 ```
 
+### Docker (GHCR — zero Node install)
+
+Multi-arch (`linux/amd64`, `linux/arm64`) non-root `node:20-alpine` image with SBOM and build provenance attestations:
+
+```bash
+docker run -i --rm ghcr.io/warmstash/mcp
+```
+
+MCP client config (`stdio`):
+
+```json
+{
+  "mcpServers": {
+    "warmstash": {
+      "command": "docker",
+      "args": ["run", "-i", "--rm", "ghcr.io/warmstash/mcp"]
+    }
+  }
+}
+```
+
+Docker Desktop MCP Toolkit (custom OCI catalog):
+
+```bash
+docker mcp catalog create warmstash/mcp --title "WarmStash MCP"
+docker mcp catalog server add warmstash/mcp --server docker://ghcr.io/warmstash/mcp:latest
+```
+
 ### Public Release Checklist
 
 `@warmstash/mcp` is licensed under **Apache-2.0**, configured with `"publishConfig": { "access": "public" }`, and pre-wired for npm Trusted Publishing and the Official MCP Registry (`io.github.warmstash/mcp` via `server.json` + `.github/workflows/release.yml`). Remaining steps to publish `v0.1.0`:
