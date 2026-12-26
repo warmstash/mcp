@@ -173,12 +173,12 @@ Build a single-file desktop extension bundle with `npm run pack:mcpb` (`dist/war
 }
 ```
 
-### Docker (GHCR — zero Node install)
+### Docker (Docker Hub — zero Node install)
 
-Multi-arch (`linux/amd64`, `linux/arm64`) non-root `node:20-alpine` image with SBOM and build provenance attestations:
+Multi-arch (`linux/amd64`, `linux/arm64`) non-root `node:20-alpine` image published at [hub.docker.com/r/boazberman/warmstash-mcp](https://hub.docker.com/r/boazberman/warmstash-mcp) with embedded SBOM and provenance:
 
 ```bash
-docker run -i --rm ghcr.io/warmstash/mcp
+docker run -i --rm boazberman/warmstash-mcp
 ```
 
 MCP client config (`stdio`):
@@ -188,7 +188,7 @@ MCP client config (`stdio`):
   "mcpServers": {
     "warmstash": {
       "command": "docker",
-      "args": ["run", "-i", "--rm", "ghcr.io/warmstash/mcp"]
+      "args": ["run", "-i", "--rm", "boazberman/warmstash-mcp"]
     }
   }
 }
@@ -197,8 +197,8 @@ MCP client config (`stdio`):
 Docker Desktop MCP Toolkit (custom OCI catalog):
 
 ```bash
-docker mcp catalog create warmstash/mcp --title "WarmStash MCP"
-docker mcp catalog server add warmstash/mcp --server docker://ghcr.io/warmstash/mcp:latest
+docker mcp catalog create boazberman/warmstash-mcp --title "WarmStash MCP"
+docker mcp catalog server add boazberman/warmstash-mcp --server docker://boazberman/warmstash-mcp:latest
 ```
 
 ### Public Release Checklist
