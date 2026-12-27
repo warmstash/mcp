@@ -20,6 +20,7 @@ describe("Cross-agent manifests, server.json, and .mcpb bundle", () => {
     const srv = readJson("server.json");
     const claudePlugin = readJson(".claude-plugin/plugin.json");
     const claudeMarket = readJson(".claude-plugin/marketplace.json");
+    const claudeMcp = readJson(".mcp.json");
     const geminiExt = readJson("gemini-extension.json");
     const agPlugin = readJson("plugin.json");
     const mcpb = readJson("packaging/mcpb/manifest.json");
@@ -48,7 +49,36 @@ describe("Cross-agent manifests, server.json, and .mcpb bundle", () => {
     assert.ok((srv["description"] as string).length <= 100, "server.json description must be <= 100 chars");
 
     assert.equal(claudePlugin["version"], version);
+    assert.equal(claudePlugin["icon"], "./.claude-plugin/icon.png");
+    assert.ok(fs.existsSync(path.join(REPO_ROOT, claudePlugin["icon"] as string)), "Missing plugin icon");
+    assert.equal(typeof claudePlugin["documentationUrl"], "string");
+    assert.equal(typeof claudePlugin["supportUrl"], "string");
+    assert.equal(typeof claudePlugin["privacyPolicyUrl"], "string");
+    assert.equal(typeof claudePlugin["termsOfServiceUrl"], "string");
+
+    const claudeMcpServers = claudeMcp["mcpServers"] as Record<string, { args?: string[] }>;
+    assert.ok(
+      claudeMcpServers["warmstash"]?.args?.includes(`${pkg["name"]}@${version}`),
+      `.mcp.json must pin ${pkg["name"]}@${version}`,
+    );
+
     assert.equal(geminiExt["version"], version);
+    const allowedGeminiExtKeys = new Set([
+      "name",
+      "version",
+      "description",
+      "mcpServers",
+      "contextFileName",
+      "excludeTools",
+      "settings",
+      "themes",
+      "plan",
+      "migratedTo",
+    ]);
+    for (const key of Object.keys(geminiExt)) {
+      assert.ok(allowedGeminiExtKeys.has(key), `Unexpected key in gemini-extension.json: ${key}`);
+    }
+    assert.equal(geminiExt["skills"], undefined);
     assert.equal(mcpb["version"], version);
     assert.equal(agPlugin["name"], "warmstash");
     assert.equal(agPlugin["$schema"], "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json");
@@ -71,6 +101,10 @@ describe("Cross-agent manifests, server.json, and .mcpb bundle", () => {
       assert.ok(allowedAgentPluginKeys.has(key), `Unexpected key in plugin.json: ${key}`);
     }
     assert.equal(claudeMarket["name"], "warmstash");
+    assert.ok(
+      typeof claudeMarket["description"] === "string" && claudeMarket["description"].trim().length > 0,
+      "marketplace.json must include a non-empty description",
+    );
 
     const agentMcp = readJson("mcp.json");
     assert.equal(agentMcp["$schema"], "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json");
@@ -84,6 +118,7 @@ describe("Cross-agent manifests, server.json, and .mcpb bundle", () => {
       "GEMINI.md",
       "mcp_config.json",
       ".mcp.json",
+      ".claude-plugin/icon.png",
       ".claude-plugin/plugin.json",
       ".claude-plugin/marketplace.json",
       "gemini-extension.json",
@@ -134,5 +169,6 @@ describe("Cross-agent manifests, server.json, and .mcpb bundle", () => {
     const repoAgents = fs.readFileSync(path.join(REPO_ROOT, "rules/AGENTS.md"), "utf8");
     assert.equal(EMBEDDED_SKILL_MD.trim(), repoSkill.trim());
     assert.equal(EMBEDDED_AGENTS_MD.trim(), repoAgents.trim());
+    assert.doesNotMatch(repoSkill, /warmstash\/cache|warmstash\/init/i);
   });
 });

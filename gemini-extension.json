@@ -1,11 +1,8 @@
 {
   "name": "warmstash",
   "version": "0.2.0",
-  "description": "Local MCP server for WarmStash CI forensics, runner comparison, rightsizing, and cache ROI.",
+  "description": "Local MCP server and CI forensics skill for diagnosing slow or crashed GitHub Actions jobs using WarmStash X-Ray reports.",
   "contextFileName": "GEMINI.md",
-  "skills": [
-    "skills/xray-ci-forensics"
-  ],
   "mcpServers": {
     "warmstash": {
       "command": "npx",

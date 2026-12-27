@@ -1,5 +1,6 @@
 {
   "name": "warmstash",
+  "description": "Official WarmStash plugin marketplace for GitHub Actions X-Ray CI forensics, runner comparison, rightsizing, and cache ROI.",
   "owner": {
     "name": "WarmStash",
     "url": "https://warmstash.com/"

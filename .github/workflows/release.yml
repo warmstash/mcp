@@ -50,6 +50,7 @@ jobs:
           const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
           const srv = JSON.parse(fs.readFileSync("server.json", "utf8"));
           const claude = JSON.parse(fs.readFileSync(".claude-plugin/plugin.json", "utf8"));
+          const claudeMcp = JSON.parse(fs.readFileSync(".mcp.json", "utf8"));
           const gemini = JSON.parse(fs.readFileSync("gemini-extension.json", "utf8"));
           const agPlugin = JSON.parse(fs.readFileSync("plugin.json", "utf8"));
           const mcpb = JSON.parse(fs.readFileSync("packaging/mcpb/manifest.json", "utf8"));
@@ -67,6 +68,10 @@ jobs:
           };
           for (const [label, v] of Object.entries(versions)) {
             if (v !== pkg.version) throw new Error(`Version mismatch in ${label}: ${v} != ${pkg.version}`);
+          }
+          const claudeMcpArgs = claudeMcp?.mcpServers?.warmstash?.args;
+          if (!Array.isArray(claudeMcpArgs) || !claudeMcpArgs.includes(`${pkg.name}@${pkg.version}`)) {
+            throw new Error(`.mcp.json must pin ${pkg.name}@${pkg.version}, got: ${JSON.stringify(claudeMcpArgs)}`);
           }
           for (const [i, p] of (srv.packages ?? []).entries()) {
             if (p.registryType !== "oci") continue;
