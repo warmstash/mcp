@@ -2,16 +2,23 @@
 
 [![WarmStash MCP server](https://glama.ai/mcp/servers/warmstash/mcp/badges/score.svg)](https://glama.ai/mcp/servers/warmstash/mcp)
 
-Model Context Protocol (MCP) server for deep analysis of [WarmStash X-Ray](https://github.com/warmstash/xray) CI flight-recorder reports (`xray-report.json`), multi-provider GitHub Actions runner comparisons, step-level bottleneck forensics, Amdahl-bounded machine rightsizing, and honest cache / [WarmStash](https://warmstash.com/) ROI analysis.
+Model Context Protocol (MCP) server and companion agent skill for deep analysis of [WarmStash X-Ray](https://github.com/warmstash/xray) CI flight-recorder reports (`xray-report.json`), multi-provider GitHub Actions runner comparisons, step-level bottleneck forensics, Amdahl-bounded machine rightsizing, and honest cache ROI analysis.
 
 ## Capabilities
 
 - **In-Depth Build & Step Forensics:** Dissects hardware fingerprints, CPU SKU class/lottery spread, kernel advisories (including Linux `7.0.0`), storage topology (`/mnt` ephemeral NVMe, cross-device `/tmp`), 1 Hz concurrency histograms, memory trajectories (`MemUsed`, `Shmem`, `Dirty`, `Swap`, PSI), per-device disk I/O + `io_ms`, per-interface net RX/TX, grouped tool rollups, process spans, and trailing-10s failure autopsies.
-- **Multi-Provider GitHub Runner Comparison:** Empirically compares loaded runs across providers/SKUs and models what-if latency and spend across **GitHub-Hosted** (x64 & ARM64), **Blacksmith**, **Namespace**, **WarpBuild**, **Ubicloud**, **RunsOn (AWS BYOC)**, **Depot**, **Tenki**, **Self-Hosted**, and historical **BuildJet** — plus a zero-migration **Stay on GitHub-Hosted + WarmStash Cache** option and a ready-to-paste matrix bake-off workflow using `warmstash/xray@v1`.
+- **Multi-Provider GitHub Runner Comparison:** Empirically compares loaded runs across providers/SKUs and models what-if latency and spend across **GitHub-Hosted** (x64 & ARM64), **Blacksmith**, **Namespace**, **WarpBuild**, **Ubicloud**, **RunsOn (AWS BYOC)**, **Depot**, **Tenki**, **Self-Hosted**, and historical **BuildJet** — plus a ready-to-paste matrix bake-off workflow using `warmstash/xray@v1`.
 - **Physics-Grounded Machine Rightsizing:** Simulates smaller and larger vCPU/RAM tiers using 1 Hz concurrency traces, diminishing-returns multi-core scaling, Amdahl bounds on single-core/network/I/O phases, and **hard OOM/disk safety gates** (never recommends downsizing into a memory-constrained tier).
-- **Honest Cache Forensics & WarmStash ROI:** Evaluates cache restore/save overhead, heavy `CacheSave` TX, uncached tool dirs (`.eslintcache`, `.next/cache`, `.turbo`, `target`, `ccache`), uniform git `mtime` resets with native compilers, disk unpack tax, and GitHub's 10 GB repo eviction cliff. Strictly bounded by Amdahl's law — when caching will not meaningfully move the needle, it says so honestly (`LOW_CACHE_IMPACT_FIX_OTHER_FIRST`). When upside is real, it computes tier ROI and emits ready-to-paste `warmstash/cache@v1` YAML and `npx @warmstash/init` commands.
+- **Honest Cache Forensics & ROI Analysis:** Evaluates cache restore/save overhead, heavy `CacheSave` TX, uncached tool dirs (`.eslintcache`, `.next/cache`, `.turbo`, `target`, `ccache`), uniform git `mtime` resets with native compilers, disk unpack tax, and GitHub's 10 GB repo eviction cliff. Strictly bounded by Amdahl's law — when caching will not meaningfully move the needle, it says so honestly (`LOW_CACHE_IMPACT_FIX_OTHER_FIRST`).
 - **Dual Transport:** Runs over `stdio` (default, zero stdout contamination) or localhost Streamable HTTP (`--http [port]`).
 - **GitHub Artifact Ingestion:** Fetches X-Ray `.zip` artifacts directly from GitHub Actions runs (zero-dependency hardened PKZIP extractor), enriches with Jobs API `labels`, `runner_group_name`, and queue duration, and caches locally on disk.
+
+## Data Handling & Privacy
+
+- **100% local execution:** Runs on your machine over `stdio` (or loopback-only Streamable HTTP when `--http` is passed) on Node.js 20+ under Apache-2.0.
+- **No sign-up or hosted dependency:** Requires no WarmStash account, no required environment variables, and sends zero telemetry or X-Ray report data to WarmStash servers.
+- **GitHub access only on request:** Calling `fetch_github_xray_reports` fetches workflow run metadata and X-Ray `.zip` artifacts directly from GitHub (`api.github.com` and `*.githubusercontent.com`) using your existing local `gh auth token` session or an optional read-only token (`GITHUB_TOKEN` / `GH_TOKEN`). Local `.json`/`.zip` files need no network access.
+- **Opt-in local diagnostics:** `--session-log` / `WARMSTASH_MCP_SESSION_LOG` writes scrubbed JSONL traces solely to a local file path you choose.
 
 ## Quick Start
 
@@ -40,18 +47,28 @@ Environment variables: `WARMSTASH_MCP_REPORTS` (fallback `XRAY_MCP_REPORTS`), `W
 [![Install in Cursor](https://img.shields.io/badge/Cursor-Install_MCP-000000?style=flat-square&logo=cursor)](cursor://anysphere.cursor-deeplink/mcp/install?name=warmstash&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkB3YXJtc3Rhc2gvbWNwIl19)
 [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_MCP-007ACC?style=flat-square&logo=visualstudiocode)](vscode:mcp/install?%7B%22name%22%3A%22warmstash%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40warmstash%2Fmcp%22%5D%7D)
 
+### Agent Skill (`skills.sh`)
+
+Install the `xray-ci-forensics` companion skill into your agent harness:
+
+```bash
+npx skills add warmstash/mcp
+# Or target the skill directly
+npx skills add warmstash/mcp --skill xray-ci-forensics
+```
+
 ### Built-In Multi-Agent Installer (recommended)
 
 Auto-detects installed agents (Antigravity, Claude Code, OpenAI Codex, Cursor, VS Code, Gemini CLI, Windsurf, Claude Desktop) and safely merges local `stdio` config without clobbering existing entries:
 
 ```bash
-# User-scope install across detected agents (after public npm publish)
+# User-scope install across detected agents
 npx -y @warmstash/mcp install
 
 # Project-scope team setup (.mcp.json, .vscode/mcp.json, .codex/config.toml, .agents/plugins/warmstash/)
 npx -y @warmstash/mcp install --project
 
-# Private-beta / local checkout install (points agents directly at dist/cli.mjs)
+# Local checkout install (points agents directly at dist/cli.mjs)
 node /absolute/path/to/mcp/dist/cli.mjs install --local
 ```
 
@@ -75,15 +92,18 @@ Global config (`~/.gemini/config/mcp_config.json`):
 }
 ```
 
-#### Claude Code (CLI, Marketplace, or `.mcp.json`)
+#### Claude Code (CLI, Plugin Marketplace, or `.mcp.json`)
 
 ```bash
-# Standalone CLI install
-claude mcp add warmstash -- npx -y @warmstash/mcp
+# One-step plugin + companion skill install from this repo
+/plugin install warmstash --marketplace warmstash/mcp
 
-# Or install the plugin + companion skill from this repo
+# Or add the marketplace explicitly, then install
 /plugin marketplace add warmstash/mcp
 /plugin install warmstash@warmstash
+
+# Or standalone MCP CLI install
+claude mcp add warmstash -- npx -y @warmstash/mcp
 ```
 
 Project-scoped `.mcp.json`:
@@ -126,14 +146,13 @@ gemini extensions install https://github.com/warmstash/mcp
   "mcpServers": {
     "warmstash": {
       "command": "npx",
-      "args": ["-y", "@warmstash/mcp"],
-      "env": {
-        "GITHUB_TOKEN": "ghp_optional_read_only_actions_token"
-      }
+      "args": ["-y", "@warmstash/mcp"]
     }
   }
 }
 ```
+
+GitHub artifact fetching is optional and automatically uses your local `gh auth token` session, or an optional read-only `GITHUB_TOKEN` / `GH_TOKEN` environment variable (`actions:read`).
 
 #### VS Code / GitHub Copilot (`.vscode/mcp.json`)
 
@@ -155,7 +174,7 @@ Note that VS Code uses `"servers"` (not `"mcpServers"`) and `"type": "stdio"`:
 
 Build a single-file desktop extension bundle with `npm run pack:mcpb` (`dist/warmstash-mcp.mcpb`), or add the `mcpServers` block above to `claude_desktop_config.json`.
 
-### Local Checkout / Beta Config (`stdio`)
+### Local Checkout Config (`stdio`)
 
 ```json
 {
@@ -166,14 +185,13 @@ Build a single-file desktop extension bundle with `npm run pack:mcpb` (`dist/war
         "/absolute/path/to/mcp/dist/cli.mjs",
         "--reports",
         "/path/to/your/xray-reports"
-      ],
-      "env": {
-        "GITHUB_TOKEN": "ghp_optional_read_only_actions_token"
-      }
+      ]
     }
   }
 }
 ```
+
+To fetch private or rate-limited GitHub Actions artifacts, authenticate with `gh auth login` or set an optional read-only `GITHUB_TOKEN` / `GH_TOKEN` (`actions:read`) in your shell environment.
 
 ### Docker (Docker Hub — zero Node install)
 
@@ -203,14 +221,6 @@ docker mcp catalog create boazberman/warmstash-mcp --title "WarmStash MCP"
 docker mcp catalog server add boazberman/warmstash-mcp --server docker://boazberman/warmstash-mcp:latest
 ```
 
-### Public Release Checklist
-
-`@warmstash/mcp` is licensed under **Apache-2.0**, configured with `"publishConfig": { "access": "public" }`, and pre-wired for npm Trusted Publishing and the Official MCP Registry (`io.github.warmstash/mcp` via `server.json` + `.github/workflows/release.yml`). Remaining steps to publish `v0.1.0`:
-
-1. Configure npm Trusted Publishing for `warmstash/mcp` -> `release.yml`.
-2. Make `warmstash/mcp` public on GitHub when ready (`gh repo edit warmstash/mcp --visibility public`).
-3. Commit/push your changes and push tag `v0.1.0`.
-
 ## Tools (13)
 
 | Tool | Purpose |
@@ -225,7 +235,7 @@ docker mcp catalog server add boazberman/warmstash-mcp --server docker://boazber
 | `compare_runner_providers` | Empirical + what-if comparison across runner providers; optional matrix bake-off YAML (`includeBenchmarkWorkflow`) |
 | `compare_runs` | SKU-normalized pair or cohort A/B diff with provider/kernel mismatch checks and attribution |
 | `analyze_fleet` | Aggregate SKU lottery variance, provider/kernel mix, steal/OOM/failure rates, and chronic bottlenecks (`detail`: `concise`/`detailed`) |
-| `analyze_cache_opportunity` | Honest cache forensics, Amdahl-bounded WarmStash ROI, migration YAML, and `@warmstash/init` CLI (`detail`: `concise`/`detailed`) |
+| `analyze_cache_opportunity` | Honest cache forensics and Amdahl-bounded savings analysis (`detail`: `concise`/`detailed`) |
 | `generate_optimization_playbook` | Single deduplicated, impact-ranked optimization plan (supports optional `goal` ranking preference) |
 | `get_runner_catalog` | Inspect embedded runner provider tiers, pricing snapshot (`2026-12`), and optional CPU SKU profiles (`detail`: `concise`/`detailed`) |
 
@@ -240,11 +250,11 @@ Analysis tools accept optional `goal` (closed enum used to tailor highlights/pla
 
 See [SECURITY.md](SECURITY.md). All analysis runs locally against sanitized `xray-report.json` payloads.
 
-## WarmStash Ecosystem
+## WarmStash X-Ray & MCP
 
-- [warmstash.com](https://warmstash.com/) — Fast copy-on-write caching for GitHub Actions
-- [Workflow Migrator](https://warmstash.com/migrate/) · [Verified Benchmarks](https://warmstash.com/benchmarks/) · [Pricing](https://warmstash.com/pricing/)
-- [`warmstash/xray`](https://github.com/warmstash/xray) · [`warmstash/cache`](https://github.com/warmstash/cache) · [`warmstash/init`](https://github.com/warmstash/init)
+- [warmstash.com/mcp](https://warmstash.com/mcp/) — Documentation and overview for `@warmstash/mcp`
+- [Verified Benchmarks](https://warmstash.com/benchmarks/) · [Privacy Policy](https://warmstash.com/privacy/) · [Terms of Service](https://warmstash.com/terms/)
+- [`warmstash/xray`](https://github.com/warmstash/xray) · [`warmstash/mcp`](https://github.com/warmstash/mcp)
 
 ## License
 

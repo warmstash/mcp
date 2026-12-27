@@ -2,7 +2,7 @@
   "name": "warmstash",
   "displayName": "WarmStash",
   "version": "0.2.0",
-  "description": "Local MCP server for WarmStash CI forensics, runner comparison, rightsizing, and cache ROI.",
+  "description": "Local MCP server and CI forensics skill for diagnosing slow or crashed GitHub Actions jobs using WarmStash X-Ray reports.",
   "author": {
     "name": "WarmStash",
     "url": "https://warmstash.com/"
@@ -10,13 +10,25 @@
   "homepage": "https://warmstash.com/mcp/",
   "repository": "https://github.com/warmstash/mcp",
   "license": "Apache-2.0",
+  "icon": "./.claude-plugin/icon.png",
+  "documentationUrl": "https://warmstash.com/mcp/",
+  "supportUrl": "https://github.com/warmstash/mcp/issues",
+  "privacyPolicyUrl": "https://warmstash.com/privacy/",
+  "termsOfServiceUrl": "https://warmstash.com/terms/",
+  "network": {
+    "hosts": [
+      "api.github.com",
+      "*.githubusercontent.com"
+    ]
+  },
   "keywords": [
     "mcp",
     "warmstash",
     "xray",
     "github-actions",
     "ci-analytics",
-    "runner-comparison"
+    "runner-comparison",
+    "observability"
   ],
   "skills": "./skills/",
   "mcpServers": "./.mcp.json"

@@ -293,5 +293,17 @@ describe("ACI improvements, bounds, and local session diagnostics", () => {
         }),
       /caller cancelled/i,
     );
+    await assert.rejects(
+      () =>
+        fetchGithubXrayReports({
+          repository: "acme/app",
+          apiBaseUrl: "https://127.0.0.2",
+          signal: controller.signal,
+          fetchImpl: async () => {
+            throw new Error("fetch should not be called");
+          },
+        }),
+      /caller cancelled/i,
+    );
   });
 });
