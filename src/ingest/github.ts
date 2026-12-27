@@ -483,6 +483,9 @@ function buildCacheFilePath(cacheDir: string, repo: string, runId: number, artif
 export async function fetchGithubXrayReports(
   options: FetchGithubOptions,
 ): Promise<FetchGithubResult> {
+  const signal = options.signal;
+  signal?.throwIfAborted();
+
   const repo = options.repository.trim();
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
     throw new Error(`Invalid repository "${repo}" (expected "owner/repo")`);
@@ -503,13 +506,10 @@ export async function fetchGithubXrayReports(
   const maxRuns = Math.min(Math.max(options.maxRuns ?? 10, 1), 50);
   const concurrency = Math.min(Math.max(Math.trunc(options.concurrency ?? 4), 1), 8);
   const useCache = options.useCache ?? true;
-  const signal = options.signal;
   const cacheDir = options.cacheDir ?? resolveDefaultCacheDir();
   const artifactMatches = options.artifactNamePattern
     ? compileSafePatternMatcher(options.artifactNamePattern)
     : (name: string) => name.toLowerCase().includes("xray");
-
-  signal?.throwIfAborted();
 
   const baseHeaders: Record<string, string> = {
     Accept: "application/vnd.github+json",
