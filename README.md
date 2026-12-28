@@ -4,6 +4,8 @@
 
 Model Context Protocol (MCP) server and companion agent skill for deep analysis of [WarmStash X-Ray](https://github.com/warmstash/xray) CI flight-recorder reports (`xray-report.json`), multi-provider GitHub Actions runner comparisons, step-level bottleneck forensics, Amdahl-bounded machine rightsizing, and honest cache ROI analysis.
 
+> **Companion to WarmStash Cloud:** Configure `warmstash/xray@v1` with job-level `permissions: { contents: read, actions: read, id-token: write }` and install the read-only WarmStash GitHub App at [app.warmstash.com/xray](https://app.warmstash.com/xray) ([install App](https://github.com/apps/warmstash/installations/new)) for continuous 30-day fleet trends, interactive 1 Hz timelines, and 1-click Cache admission. Use `@warmstash/mcp` alongside it for interactive AI coding agent deep-dives.
+
 ## Capabilities
 
 - **In-Depth Build & Step Forensics:** Dissects hardware fingerprints, CPU SKU class/lottery spread, kernel advisories (including Linux `7.0.0`), storage topology (`/mnt` ephemeral NVMe, cross-device `/tmp`), 1 Hz concurrency histograms, memory trajectories (`MemUsed`, `Shmem`, `Dirty`, `Swap`, PSI), per-device disk I/O + `io_ms`, per-interface net RX/TX, grouped tool rollups, process spans, and trailing-10s failure autopsies.

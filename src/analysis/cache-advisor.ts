@@ -504,6 +504,8 @@ export function analyzeCacheOpportunity(
   }
 
   const links: Array<{ label: string; url: string }> = [
+    { label: "Open WarmStash X-Ray & Join Cache Waitlist (GitHub App)", url: "https://app.warmstash.com/xray" },
+    { label: "WarmStash Cache Onboarding Guide", url: "https://warmstash.com/cache/" },
     { label: "WarmStash Zero-Upload Workflow Migrator", url: "https://warmstash.com/migrate/" },
     { label: "CPU-Matched Public Benchmarks", url: "https://warmstash.com/benchmarks/" },
   ];
