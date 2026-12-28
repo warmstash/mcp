@@ -28,7 +28,7 @@ function loadFixture(name: string) {
 describe("ACI improvements, bounds, and local session diagnostics", () => {
   it("scrubs URLs, emails, secrets, paths, and control chars while keeping benign slashes", () => {
     const raw =
-      "Speed up CI/CD vCPU/RAM x64/arm64\r\nfor https://github.com/acme/secret email dev@acme.io token ghp_1234567890abcdef github_pat_abc sk-1234567890abcdef1234 Bearer mytok path /home/alice/repo and C:\\Users\\alice\\app";
+      "Speed up CI/CD vCPU/RAM x64/arm64\r\nfor https://github.com/acme/secret email dev@acme.io token ghp_1234567890abcdef github_pat_abc ws_mcp_deadbeef1234 sk-1234567890abcdef1234 Bearer mytok path /home/alice/repo and C:\\Users\\alice\\app";
     const scrubbed = scrubIntentText(raw);
     assert.ok(scrubbed.includes("CI/CD"));
     assert.ok(scrubbed.includes("vCPU/RAM"));
@@ -37,6 +37,7 @@ describe("ACI improvements, bounds, and local session diagnostics", () => {
     assert.equal(scrubbed.includes("dev@acme.io"), false);
     assert.equal(scrubbed.includes("ghp_"), false);
     assert.equal(scrubbed.includes("github_pat_"), false);
+    assert.equal(scrubbed.includes("ws_mcp_"), false);
     assert.equal(scrubbed.includes("sk-1234"), false);
     assert.equal(scrubbed.includes("mytok"), false);
     assert.equal(scrubbed.includes("/home/alice"), false);

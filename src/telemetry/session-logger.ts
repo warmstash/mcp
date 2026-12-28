@@ -51,7 +51,7 @@ export function scrubIntentText(raw: string): string {
     .replace(/https?:\/\/\S+/gi, "[redacted-url]")
     .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, "[redacted-email]")
     .replace(/\bBearer\s+\S+/gi, "Bearer [redacted-secret]")
-    .replace(/\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]{16,})\b/g, "[redacted-secret]")
+    .replace(/\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|ws_mcp_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]{16,})\b/g, "[redacted-secret]")
     .replace(/(?:\/(?:Users|home|tmp|var|etc|opt|mnt|root)\/[^\s'"]+|[A-Za-z]:\\[^\s'"]+)/g, "[redacted-path]")
     .replace(/\s+/g, " ")
     .trim();

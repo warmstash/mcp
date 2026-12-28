@@ -44,7 +44,7 @@ function parseToolJson(result: Awaited<ReturnType<Client["callTool"]>>): Record<
 }
 
 describe("MCP stdio E2E", () => {
-  it("exposes all 13 tools, strict input/output schemas, completions, notifications, session log, and full workflows", async () => {
+  it("exposes all 14 tools, strict input/output schemas, completions, notifications, session log, and full workflows", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ws-mcp-stdio-log-"));
     const sessionLogPath = path.join(tmpDir, "session.jsonl");
     const transport = new StdioClientTransport({
@@ -77,6 +77,7 @@ describe("MCP stdio E2E", () => {
         "compare_runner_providers",
         "compare_runs",
         "fetch_github_xray_reports",
+        "fetch_warmstash_cloud_reports",
         "generate_optimization_playbook",
         "get_runner_catalog",
         "list_reports",

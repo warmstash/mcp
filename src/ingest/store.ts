@@ -131,7 +131,7 @@ export class ReportStore {
     if (!entry) {
       if (this.size === 0) {
         throw new Error(
-          `Report "${idOrAlias}" not found because no X-Ray reports are loaded. Call load_xray_reports (with a local .json/.zip/dir path or inlineJson) or fetch_github_xray_reports (with repository: 'owner/repo') first.`,
+          `Report "${idOrAlias}" not found because no X-Ray reports are loaded. Call fetch_warmstash_cloud_reports (after "npx @warmstash/mcp login"), fetch_github_xray_reports (repository: 'owner/repo'), or load_xray_reports (local .json/.zip/dir or inlineJson) first.`,
         );
       }
       const known = this.list().map((r) => r.id).slice(0, 8);

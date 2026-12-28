@@ -174,6 +174,16 @@ describe("security controls (MCP-01..03)", () => {
       assert.equal("cacheDir" in props, false);
       assert.equal("token" in props, false);
       assert.equal("repository" in props, true);
+
+      const cloudTool = tools.find((t) => t.name === "fetch_warmstash_cloud_reports");
+      assert.ok(cloudTool, "fetch_warmstash_cloud_reports tool must be registered");
+      const cloudProps =
+        (cloudTool.inputSchema as { properties?: Record<string, unknown> }).properties ?? {};
+      assert.equal("cloudBaseUrl" in cloudProps, false);
+      assert.equal("apiBaseUrl" in cloudProps, false);
+      assert.equal("cacheDir" in cloudProps, false);
+      assert.equal("token" in cloudProps, false);
+      assert.equal("days" in cloudProps, true);
     } finally {
       await Promise.all([client.close(), server.close()]);
     }

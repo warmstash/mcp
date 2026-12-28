@@ -4,7 +4,7 @@
 
 Model Context Protocol (MCP) server and companion agent skill for deep analysis of [WarmStash X-Ray](https://github.com/warmstash/xray) CI flight-recorder reports (`xray-report.json`), multi-provider GitHub Actions runner comparisons, step-level bottleneck forensics, Amdahl-bounded machine rightsizing, and honest cache ROI analysis.
 
-> **Companion to WarmStash Cloud:** Configure `warmstash/xray@v1` with job-level `permissions: { contents: read, actions: read, id-token: write }` and install the read-only WarmStash GitHub App at [app.warmstash.com/xray](https://app.warmstash.com/xray) ([install App](https://github.com/apps/warmstash/installations/new)) for continuous 30-day fleet trends, interactive 1 Hz timelines, and 1-click Cache admission. Use `@warmstash/mcp` alongside it for interactive AI coding agent deep-dives.
+> **Companion to WarmStash Cloud:** Configure `warmstash/xray@v1` with job-level `permissions: { contents: read, actions: read, id-token: write }` and install the read-only WarmStash GitHub App (strictly `Metadata: Read-only` — zero source code, zero build logs, zero artifacts, zero secrets, zero write access) at [app.warmstash.com/xray](https://app.warmstash.com/xray) ([install App](https://github.com/apps/warmstash/installations/new)) for continuous 30-day fleet trends, unmonitored repository coverage, interactive 1 Hz timelines, and 1-click Cache admission. Authenticate once with `npx @warmstash/mcp login` to query up to 90 days of verified reports directly via `fetch_warmstash_cloud_reports` (zero GitHub Artifacts required).
 
 ## Capabilities
 
@@ -13,12 +13,14 @@ Model Context Protocol (MCP) server and companion agent skill for deep analysis 
 - **Physics-Grounded Machine Rightsizing:** Simulates smaller and larger vCPU/RAM tiers using 1 Hz concurrency traces, diminishing-returns multi-core scaling, Amdahl bounds on single-core/network/I/O phases, and **hard OOM/disk safety gates** (never recommends downsizing into a memory-constrained tier).
 - **Honest Cache Forensics & ROI Analysis:** Evaluates cache restore/save overhead, heavy `CacheSave` TX, uncached tool dirs (`.eslintcache`, `.next/cache`, `.turbo`, `target`, `ccache`), uniform git `mtime` resets with native compilers, disk unpack tax, and GitHub's 10 GB repo eviction cliff. Strictly bounded by Amdahl's law — when caching will not meaningfully move the needle, it says so honestly (`LOW_CACHE_IMPACT_FIX_OTHER_FIRST`).
 - **Dual Transport:** Runs over `stdio` (default, zero stdout contamination) or localhost Streamable HTTP (`--http [port]`).
-- **GitHub Artifact Ingestion:** Fetches X-Ray `.zip` artifacts directly from GitHub Actions runs (zero-dependency hardened PKZIP extractor), enriches with Jobs API `labels`, `runner_group_name`, and queue duration, and caches locally on disk.
+- **WarmStash Cloud Sync (Recommended):** Authenticate once with `npx @warmstash/mcp login` (or `WARMSTASH_TOKEN` from [app.warmstash.com/settings#mcp](https://app.warmstash.com/settings#mcp)) and call `fetch_warmstash_cloud_reports` to query up to 90 days of verified org X-Ray runs and `Metadata: Read-only` repository coverage with zero GitHub Artifacts required.
+- **GitHub Artifact Ingestion (Fallback):** Fetches X-Ray `.zip` artifacts directly from GitHub Actions runs (zero-dependency hardened PKZIP extractor), enriches with Jobs API `labels`, `runner_group_name`, and queue duration, and caches locally on disk.
 
 ## Data Handling & Privacy
 
 - **100% local execution:** Runs on your machine over `stdio` (or loopback-only Streamable HTTP when `--http` is passed) on Node.js 20+ under Apache-2.0.
-- **No sign-up or hosted dependency:** Requires no WarmStash account, no required environment variables, and sends zero telemetry or X-Ray report data to WarmStash servers.
+- **No required sign-up or telemetry:** Requires no WarmStash account or environment variables for local analysis, and sends zero telemetry or unrequested report data to WarmStash servers.
+- **Opt-in WarmStash Cloud read-only access:** Calling `fetch_warmstash_cloud_reports` (after explicit `npx @warmstash/mcp login` or setting `WARMSTASH_TOKEN`) performs read-only queries against `app.warmstash.com` to fetch up to 90 days of verified X-Ray reports and repository coverage.
 - **GitHub access only on request:** Calling `fetch_github_xray_reports` fetches workflow run metadata and X-Ray `.zip` artifacts directly from GitHub (`api.github.com` and `*.githubusercontent.com`) using your existing local `gh auth token` session or an optional read-only token (`GITHUB_TOKEN` / `GH_TOKEN`). Local `.json`/`.zip` files need no network access.
 - **Opt-in local diagnostics:** `--session-log` / `WARMSTASH_MCP_SESSION_LOG` writes scrubbed JSONL traces solely to a local file path you choose.
 
@@ -33,6 +35,9 @@ npm run check
 ### CLI Options
 
 ```bash
+warmstash-mcp login                            # browser login to app.warmstash.com (or --token <ws_mcp_...>)
+warmstash-mcp status                           # verify WarmStash Cloud token & org scope
+warmstash-mcp logout                           # remove saved credentials
 warmstash-mcp --reports ./xray-reports/        # pre-load local .json, .zip, or directory
 warmstash-mcp --reports a.json --reports b.zip # repeatable
 warmstash-mcp --http 3333                      # Streamable HTTP on http://127.0.0.1:3333/mcp (Bearer token printed to stderr)
@@ -42,7 +47,7 @@ warmstash-mcp --session-log ./mcp-trace.jsonl  # opt-in local-only JSONL diagnos
 warmstash-mcp --cache-dir ~/.cache/warmstash-mcp # override GitHub artifact cache dir
 ```
 
-Environment variables: `WARMSTASH_MCP_REPORTS` (fallback `XRAY_MCP_REPORTS`), `WARMSTASH_MCP_ALLOWED_DIRS`, `WARMSTASH_MCP_HTTP_TOKEN` (explicit Bearer token for `--http`, min 16 chars; auto-generated and printed to stderr when omitted), `WARMSTASH_MCP_HTTP_SESSION_TTL_MS` (idle HTTP session timeout in ms, default `1800000`), `WARMSTASH_MCP_ALLOWED_ORIGINS` (comma-separated exact localhost CORS origins allowed by `--http`; cross-origin requests are denied by default), `WARMSTASH_MCP_SESSION_LOG` (opt-in local-only JSONL diagnostic trace path; zero telemetry leaves your machine), `WARMSTASH_MCP_CACHE_DIR` (fallback `XRAY_MCP_CACHE_DIR`), `GITHUB_TOKEN` (or `GH_TOKEN` / `gh auth token` CLI fallback).
+Environment variables: `WARMSTASH_TOKEN` (read-only token for `fetch_warmstash_cloud_reports`), `WARMSTASH_CLOUD_URL` (default `https://app.warmstash.com`), `WARMSTASH_MCP_CREDENTIALS_PATH`, `WARMSTASH_MCP_REPORTS` (fallback `XRAY_MCP_REPORTS`), `WARMSTASH_MCP_ALLOWED_DIRS`, `WARMSTASH_MCP_HTTP_TOKEN` (explicit Bearer token for `--http`, min 16 chars; auto-generated and printed to stderr when omitted), `WARMSTASH_MCP_HTTP_SESSION_TTL_MS` (idle HTTP session timeout in ms, default `1800000`), `WARMSTASH_MCP_ALLOWED_ORIGINS` (comma-separated exact localhost CORS origins allowed by `--http`; cross-origin requests are denied by default), `WARMSTASH_MCP_SESSION_LOG` (opt-in local-only JSONL diagnostic trace path; zero telemetry leaves your machine), `WARMSTASH_MCP_CACHE_DIR` (fallback `XRAY_MCP_CACHE_DIR`), `GITHUB_TOKEN` (or `GH_TOKEN` / `gh auth token` CLI fallback).
 
 ## One-Click & Local Install
 
@@ -223,11 +228,12 @@ docker mcp catalog create boazberman/warmstash-mcp --title "WarmStash MCP"
 docker mcp catalog server add boazberman/warmstash-mcp --server docker://boazberman/warmstash-mcp:latest
 ```
 
-## Tools (13)
+## Tools (14)
 
 | Tool | Purpose |
 | :--- | :--- |
 | `load_xray_reports` | Load local `.json`, `.zip`, directories, or inline JSON into the session store |
+| `fetch_warmstash_cloud_reports` | Query up to 90 days of verified org X-Ray reports and `Metadata: Read-only` repository coverage from WarmStash Cloud (zero GitHub Artifacts) |
 | `fetch_github_xray_reports` | Download X-Ray artifacts from GitHub Actions + Jobs API enrichment + disk cache (with progress & cancellation) |
 | `list_reports` | List and filter loaded reports with `limit`/`offset` pagination |
 | `clear_reports` | Remove specific report IDs/aliases or clear the entire session store |

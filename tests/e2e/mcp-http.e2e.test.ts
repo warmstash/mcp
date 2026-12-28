@@ -106,7 +106,7 @@ describe("MCP Streamable HTTP E2E", () => {
 
       try {
         const tools = await clientA.listTools();
-        assert.equal(tools.tools.length, 13);
+        assert.equal(tools.tools.length, 14);
 
         const fleetA0 = (await clientA.callTool({ name: "analyze_fleet", arguments: {} })).structuredContent as Record<string, unknown>;
         const fleetB0 = (await clientB.callTool({ name: "analyze_fleet", arguments: {} })).structuredContent as Record<string, unknown>;

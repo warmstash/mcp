@@ -1,8 +1,18 @@
 #!/usr/bin/env node
+import { spawn } from "node:child_process";
+import * as fs from "node:fs";
 import * as http from "node:http";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import {
+  clearCloudCredentials,
+  DEFAULT_WARMSTASH_CLOUD_URL,
+  resolveCloudConfig,
+  resolveCredentialsPath,
+  saveCloudCredentials,
+  verifyCloudWhoami,
+} from "./ingest/cloud-auth.js";
 import {
   ALL_INSTALL_CLIENTS,
   installMcpConfigs,
@@ -21,12 +31,16 @@ machine rightsizing, and cache ROI.
 Usage:
   warmstash-mcp [OPTIONS]
   warmstash-mcp install [INSTALL OPTIONS]
+  warmstash-mcp login [--token <TOKEN|->] [--cloud-url <URL>] [--no-browser]
+  warmstash-mcp logout
+  warmstash-mcp status [--offline] [--cloud-url <URL>]
 
 Server Options:
   --reports <PATH>     Pre-load xray-report.json, .zip artifact, or directory (repeatable)
   --allowed-dir <DIR>  Allow load_xray_reports tool to read inside DIR (repeatable)
-  --cache-dir <DIR>    Override GitHub artifact local disk cache directory
+  --cache-dir <DIR>    Override GitHub artifact / cloud local disk cache directory
   --github-api-url <U> Override GitHub API base URL (https:// required; loopback http:// requires opt-in)
+  --cloud-url <URL>    Override WarmStash Cloud base URL (default: https://app.warmstash.com)
   --http [PORT]               Serve Streamable HTTP on 127.0.0.1:PORT (default 3333; 0 = ephemeral; Bearer auth required)
   --http-token <TOKEN>        Explicit Bearer token for --http (min 16 chars; auto-generated & printed to stderr if omitted)
   --http-session-ttl-ms <MS>  Idle HTTP session timeout in ms before eviction (default 1800000; min 1000)
@@ -54,6 +68,9 @@ Environment:
   WARMSTASH_MCP_ALLOWED_ORIGINS     Comma-separated exact localhost CORS origins allowed by --http
   WARMSTASH_MCP_SESSION_LOG         Opt-in local-only JSONL diagnostic trace path (zero network egress)
   WARMSTASH_MCP_CACHE_DIR           Override GitHub artifact cache directory (fallback: XRAY_MCP_CACHE_DIR)
+  WARMSTASH_TOKEN               Read-only token for fetch_warmstash_cloud_reports (app.warmstash.com/settings#mcp)
+  WARMSTASH_CLOUD_URL           Override WarmStash Cloud URL (default: https://app.warmstash.com)
+  WARMSTASH_MCP_CREDENTIALS_PATH Override saved credentials JSON path
   GITHUB_TOKEN                  Read-only token for fetch_github_xray_reports
 `.trim();
 
@@ -147,6 +164,7 @@ interface ParsedArgs {
   allowedOrigins: string[];
   cacheDir?: string;
   githubApiUrl?: string;
+  cloudUrl?: string;
   httpPort?: number;
   httpToken?: string;
   httpSessionTtlMs?: number;
@@ -191,6 +209,12 @@ function parseArgs(argv: string[]): ParsedArgs {
       result.githubApiUrl = val;
     } else if (arg.startsWith("--github-api-url=")) {
       result.githubApiUrl = arg.slice("--github-api-url=".length);
+    } else if (arg === "--cloud-url") {
+      const val = argv[++i];
+      if (!val) throw new Error("Missing value for --cloud-url");
+      result.cloudUrl = val;
+    } else if (arg.startsWith("--cloud-url=")) {
+      result.cloudUrl = arg.slice("--cloud-url=".length);
     } else if (arg === "--http") {
       const next = argv[i + 1];
       if (next !== undefined && /^\d+$/.test(next)) {
@@ -429,6 +453,7 @@ async function runHttp(
   options: {
     cacheDir?: string;
     githubApiUrl?: string;
+    cloudUrl?: string;
     allowedDirs?: string[];
     httpToken?: string;
     allowedOrigins: string[];
@@ -584,6 +609,7 @@ async function runHttp(
           store: sessionStore,
           defaultCacheDir: options.cacheDir,
           defaultApiBaseUrl: options.githubApiUrl,
+          defaultCloudBaseUrl: options.cloudUrl,
           allowedDirs: options.allowedDirs,
           sessionLogPath: options.sessionLogPath,
         }).server;
@@ -626,10 +652,252 @@ async function runHttp(
   process.on("SIGTERM", () => void shutdown());
 }
 
+function openUrlInBrowser(targetUrl: string): void {
+  const cmd =
+    process.platform === "darwin"
+      ? "open"
+      : process.platform === "win32"
+        ? "cmd"
+        : "xdg-open";
+  const args = process.platform === "win32" ? ["/c", "start", "", targetUrl] : [targetUrl];
+  try {
+    const child = spawn(cmd, args, { stdio: "ignore", detached: true });
+    child.unref();
+  } catch {
+    // Headless environment: user can open the printed URL manually.
+  }
+}
+
+function readTokenFromStdin(): string {
+  return fs.readFileSync(0, "utf8").trim();
+}
+
+function readFormCallbackBody(req: http.IncomingMessage): Promise<URLSearchParams> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    req.on("data", (chunk: Buffer) => {
+      total += chunk.byteLength;
+      if (total > 8192) {
+        reject(new Error("Callback body too large"));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      const text = Buffer.concat(chunks, total).toString("utf8");
+      resolve(new URLSearchParams(text));
+    });
+    req.on("error", reject);
+  });
+}
+
+async function runLoginCommand(argv: string[]): Promise<void> {
+  let tokenArg: string | undefined;
+  let cloudUrl =
+    process.env["WARMSTASH_CLOUD_URL"]?.trim() || DEFAULT_WARMSTASH_CLOUD_URL;
+  let noBrowser = false;
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i] ?? "";
+    if (arg === "-h" || arg === "--help") {
+      process.stdout.write(`${USAGE}\n`);
+      return;
+    } else if (arg === "--token") {
+      const val = argv[++i];
+      if (!val) throw new Error("Missing value for --token");
+      tokenArg = val;
+    } else if (arg.startsWith("--token=")) {
+      tokenArg = arg.slice("--token=".length);
+    } else if (arg === "--cloud-url") {
+      const val = argv[++i];
+      if (!val) throw new Error("Missing value for --cloud-url");
+      cloudUrl = val;
+    } else if (arg.startsWith("--cloud-url=")) {
+      cloudUrl = arg.slice("--cloud-url=".length);
+    } else if (arg === "--no-browser") {
+      noBrowser = true;
+    } else {
+      throw new Error(`Unknown login option: ${arg}`);
+    }
+  }
+
+  cloudUrl = cloudUrl.trim().replace(/\/+$/, "");
+
+  if (tokenArg !== undefined) {
+    const token = tokenArg === "-" ? readTokenFromStdin() : tokenArg.trim();
+    if (!token) {
+      throw new Error("Empty token supplied.");
+    }
+    const whoami = await verifyCloudWhoami(cloudUrl, token);
+    const savedPath = saveCloudCredentials({
+      cloudUrl,
+      token,
+      userLogin: whoami.user_login,
+      ownerId: whoami.owner_id,
+      ownerLogin: whoami.owner_login,
+      savedAt: new Date().toISOString(),
+    });
+    process.stdout.write(
+      `Authenticated as @${whoami.user_login} for org ${whoami.owner_login} (${whoami.scopes.join(", ")}).\nCredentials saved to ${savedPath}\n`,
+    );
+    return;
+  }
+
+  const state = randomBytes(16).toString("hex");
+  const expectedStateBuf = Buffer.from(state, "utf8");
+
+  let resolveToken!: (tok: string) => void;
+  let rejectToken!: (err: Error) => void;
+  const tokenPromise = new Promise<string>((resolve, reject) => {
+    resolveToken = resolve;
+    rejectToken = reject;
+  });
+
+  const server = http.createServer(async (req, res) => {
+    try {
+      const host = req.headers.host;
+      if (!host || !LOCALHOST_HOST_RE.test(host)) {
+        res.writeHead(403, { "content-type": "text/plain" });
+        res.end("Forbidden Host");
+        return;
+      }
+      const reqUrl = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (req.method !== "POST" || reqUrl.pathname !== "/callback") {
+        res.writeHead(404, { "content-type": "text/plain" });
+        res.end("Not found");
+        return;
+      }
+      const params = await readFormCallbackBody(req);
+      const gotState = params.get("state") ?? "";
+      const gotToken = (params.get("token") ?? "").trim();
+      const gotStateBuf = Buffer.from(gotState, "utf8");
+      if (
+        gotStateBuf.length !== expectedStateBuf.length ||
+        !timingSafeEqual(gotStateBuf, expectedStateBuf)
+      ) {
+        res.writeHead(400, { "content-type": "text/html; charset=utf-8" });
+        res.end("<!doctype html><html><body><h1>Invalid state parameter</h1></body></html>");
+        return;
+      }
+      if (!gotToken) {
+        res.writeHead(400, { "content-type": "text/html; charset=utf-8" });
+        res.end("<!doctype html><html><body><h1>Missing token</h1></body></html>");
+        return;
+      }
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end(
+        "<!doctype html><html><body style='font-family:system-ui;padding:2rem'><h1>WarmStash MCP connected</h1><p>You can close this browser tab and return to your terminal.</p></body></html>",
+      );
+      resolveToken(gotToken);
+    } catch (err) {
+      res.writeHead(500, { "content-type": "text/plain" });
+      res.end("Callback error");
+      rejectToken(err instanceof Error ? err : new Error(String(err)));
+    }
+  });
+
+  await new Promise<void>((resolve) => {
+    server.listen(0, "127.0.0.1", () => resolve());
+  });
+  const addr = server.address();
+  const port = typeof addr === "object" && addr ? addr.port : 0;
+  const authUrl = `${cloudUrl}/settings?mcp_port=${port}&mcp_state=${state}`;
+  process.stdout.write(
+    `Open this URL in your browser to authorize @warmstash/mcp:\n\n  ${authUrl}\n\nWaiting up to 5 minutes for callback on 127.0.0.1:${port}…\n`,
+  );
+  if (!noBrowser) {
+    openUrlInBrowser(authUrl);
+  }
+
+  const timer = setTimeout(() => {
+    rejectToken(new Error("Timed out waiting for browser authorization callback."));
+  }, 5 * 60 * 1000);
+  timer.unref();
+
+  try {
+    const token = await tokenPromise;
+    clearTimeout(timer);
+    const whoami = await verifyCloudWhoami(cloudUrl, token);
+    const savedPath = saveCloudCredentials({
+      cloudUrl,
+      token,
+      userLogin: whoami.user_login,
+      ownerId: whoami.owner_id,
+      ownerLogin: whoami.owner_login,
+      savedAt: new Date().toISOString(),
+    });
+    process.stdout.write(
+      `Authenticated as @${whoami.user_login} for org ${whoami.owner_login} (${whoami.scopes.join(", ")}).\nCredentials saved to ${savedPath}\n`,
+    );
+  } finally {
+    clearTimeout(timer);
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
+function runLogoutCommand(): void {
+  const res = clearCloudCredentials();
+  if (res.removed) {
+    process.stdout.write(`Removed saved credentials from ${res.path}\n`);
+  } else {
+    process.stdout.write(`No saved credentials found at ${res.path}\n`);
+  }
+}
+
+async function runStatusCommand(argv: string[]): Promise<void> {
+  let offline = false;
+  let cloudUrlOverride: string | undefined;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i] ?? "";
+    if (arg === "--offline") {
+      offline = true;
+    } else if (arg === "--cloud-url") {
+      const val = argv[++i];
+      if (!val) throw new Error("Missing value for --cloud-url");
+      cloudUrlOverride = val;
+    } else if (arg.startsWith("--cloud-url=")) {
+      cloudUrlOverride = arg.slice("--cloud-url=".length);
+    } else if (arg === "-h" || arg === "--help") {
+      process.stdout.write(`${USAGE}\n`);
+      return;
+    } else {
+      throw new Error(`Unknown status option: ${arg}`);
+    }
+  }
+
+  const cfg = resolveCloudConfig({ cloudUrl: cloudUrlOverride });
+  const credPath = resolveCredentialsPath();
+  if (!cfg.token) {
+    process.stdout.write(
+      `Not logged in to WarmStash Cloud (${cfg.cloudUrl}).\nRun "npx @warmstash/mcp login" or set WARMSTASH_TOKEN.\nCredentials path: ${credPath}\n`,
+    );
+    process.exitCode = 1;
+    return;
+  }
+
+  if (offline) {
+    process.stdout.write(
+      `Token configured via ${cfg.tokenSource} for ${cfg.cloudUrl} (offline check skipped).\nCredentials path: ${credPath}\n`,
+    );
+    return;
+  }
+
+  const whoami = await verifyCloudWhoami(cfg.cloudUrl, cfg.token);
+  const expText = whoami.expires_at
+    ? new Date(whoami.expires_at * 1000).toISOString()
+    : "unknown";
+  process.stdout.write(
+    `Connected to ${cfg.cloudUrl} (source: ${cfg.tokenSource})\nUser: @${whoami.user_login}\nOrg: ${whoami.owner_login} (${whoami.owner_id})\nScopes: ${whoami.scopes.join(", ")}\nExpires: ${expText}\n`,
+  );
+}
+
 async function runStdio(
   store: ReportStore,
   cacheDir?: string,
   githubApiUrl?: string,
+  cloudUrl?: string,
   allowedDirs?: string[],
   sessionLogPath?: string,
 ): Promise<void> {
@@ -637,6 +905,7 @@ async function runStdio(
     store,
     defaultCacheDir: cacheDir,
     defaultApiBaseUrl: githubApiUrl,
+    defaultCloudBaseUrl: cloudUrl,
     allowedDirs,
     sessionLogPath,
   });
@@ -656,6 +925,18 @@ async function main(): Promise<void> {
   const rawArgv = process.argv.slice(2);
   if (rawArgv[0] === "install") {
     runInstallCommand(rawArgv.slice(1));
+    return;
+  }
+  if (rawArgv[0] === "login") {
+    await runLoginCommand(rawArgv.slice(1));
+    return;
+  }
+  if (rawArgv[0] === "logout") {
+    runLogoutCommand();
+    return;
+  }
+  if (rawArgv[0] === "status") {
+    await runStatusCommand(rawArgv.slice(1));
     return;
   }
 
@@ -685,6 +966,7 @@ async function main(): Promise<void> {
     await runHttp(store, args.httpPort, {
       cacheDir: args.cacheDir,
       githubApiUrl: args.githubApiUrl,
+      cloudUrl: args.cloudUrl,
       allowedDirs: effectiveAllowedDirs,
       httpToken: args.httpToken,
       allowedOrigins: args.allowedOrigins,
@@ -696,6 +978,7 @@ async function main(): Promise<void> {
       store,
       args.cacheDir,
       args.githubApiUrl,
+      args.cloudUrl,
       effectiveAllowedDirs,
       args.sessionLogPath,
     );

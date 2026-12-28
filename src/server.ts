@@ -38,6 +38,7 @@ import { inspectStep, listAnalyzedSteps } from "./analysis/step-analyzer.js";
 import { fetchGithubXrayReports, resolveDefaultCacheDir } from "./ingest/github.js";
 import { loadReportFromInlineJson, loadReportsFromPath } from "./ingest/loader.js";
 import { isReportFailed, ReportStore } from "./ingest/store.js";
+import { fetchWarmstashCloudReports } from "./ingest/warmstash-cloud.js";
 import {
   AnalyzeBuildOutputSchema,
   AnalyzeCacheOpportunityOutputSchema,
@@ -48,6 +49,7 @@ import {
   CompareRunnerProvidersOutputSchema,
   CompareRunsOutputSchema,
   FetchGithubXrayReportsOutputSchema,
+  FetchWarmstashCloudReportsOutputSchema,
   GenerateOptimizationPlaybookOutputSchema,
   GetRunnerCatalogOutputSchema,
   ListReportsOutputSchema,
@@ -81,9 +83,9 @@ type DetailLevel = "concise" | "detailed";
 type ToolExtra = RequestHandlerExtra<ServerRequest, ServerNotification>;
 
 const SERVER_INSTRUCTIONS = [
-  "WarmStash X-Ray MCP server for local GitHub Actions build telemetry analysis, runner comparison, rightsizing, and cache ROI.",
+  "WarmStash X-Ray MCP server for GitHub Actions build telemetry analysis, runner comparison, rightsizing, and cache ROI.",
   "Workflow:",
-  "1. Check loaded data with `list_reports`, or ingest via `load_xray_reports` (local .json/.zip/dir or inlineJson) or `fetch_github_xray_reports` (repository: 'owner/repo').",
+  "1. Check loaded data with `list_reports`, or ingest via `fetch_warmstash_cloud_reports` (recommended: 90-day org history directly from app.warmstash.com with zero GitHub Artifacts; run `npx @warmstash/mcp login` first), `fetch_github_xray_reports` (artifact fallback for repository: 'owner/repo'), or `load_xray_reports` (local .json/.zip/dir or inlineJson).",
   "2. Triage with `analyze_fleet` (multi-run) or `analyze_build` (single run), then `analyze_steps` (list/rank first, then pass `stepQuery` for 1 Hz drill-down).",
   "3. Evaluate decisions with `analyze_machine_sizing`, `compare_runner_providers`, `compare_runs`, `analyze_cache_opportunity`, and `generate_optimization_playbook`. Call `clear_reports` when switching repositories.",
   "Guardrails: Separate empirical measurements from modeled what-if projections. Honor Amdahl ceilings and hard RAM/disk OOM safety gates: never recommend adding vCPUs for single-core or I/O-bound steps, never recommend downsizing into an OOM tier, and say honestly when caching will not meaningfully help.",
@@ -93,6 +95,8 @@ export interface CreateServerOptions {
   store?: ReportStore;
   defaultCacheDir?: string;
   defaultApiBaseUrl?: string;
+  defaultCloudBaseUrl?: string;
+  defaultCloudToken?: string;
   allowedDirs?: string[];
   sessionLogPath?: string;
   sessionId?: string;
@@ -377,6 +381,7 @@ function isEmptyToolResult(toolName: string, result: CallToolResult): boolean {
     case "load_xray_reports":
       return Array.isArray(sc["loaded"]) && sc["loaded"].length === 0;
     case "fetch_github_xray_reports":
+    case "fetch_warmstash_cloud_reports":
       return Array.isArray(sc["reports"]) && sc["reports"].length === 0;
     case "clear_reports":
       return sc["removedCount"] === 0;
@@ -389,6 +394,8 @@ export function createWarmstashMcpServer(options: CreateServerOptions = {}) {
   const store = options.store ?? new ReportStore();
   const defaultCacheDir = options.defaultCacheDir ?? resolveDefaultCacheDir();
   const defaultApiBaseUrl = options.defaultApiBaseUrl;
+  const defaultCloudBaseUrl = options.defaultCloudBaseUrl;
+  const defaultCloudToken = options.defaultCloudToken;
   const allowedDirs = options.allowedDirs ?? [process.cwd(), defaultCacheDir];
   const sessionLogger = options.sessionLogPath
     ? new SessionLogger({
@@ -467,7 +474,7 @@ export function createWarmstashMcpServer(options: CreateServerOptions = {}) {
   const requireLoadedReports = (reportIds?: string[]): LoadedReport[] => {
     if (store.size === 0) {
       throw new Error(
-        "No X-Ray reports are currently loaded in the session store. Call load_xray_reports (with a local .json/.zip/directory path or inlineJson) or fetch_github_xray_reports (with repository: 'owner/repo') first.",
+        "No X-Ray reports are currently loaded in the session store. Call fetch_warmstash_cloud_reports (after 'npx @warmstash/mcp login'), fetch_github_xray_reports (repository: 'owner/repo'), or load_xray_reports (local .json/.zip/directory path or inlineJson) first.",
       );
     }
     return store.resolveMany(reportIds);
@@ -712,6 +719,112 @@ export function createWarmstashMcpServer(options: CreateServerOptions = {}) {
     }),
   );
 
+  // --- Tool 2b: fetch_warmstash_cloud_reports ---
+  server.registerTool(
+    "fetch_warmstash_cloud_reports",
+    {
+      title: "Fetch WarmStash Cloud X-Ray Reports",
+      description:
+        "Fetch verified X-Ray reports and Metadata-only repository instrumentation coverage directly from WarmStash Cloud (app.warmstash.com) with zero GitHub Artifacts required. Authenticate first with `npx @warmstash/mcp login` or `WARMSTASH_TOKEN`.",
+      annotations: {
+        title: "Fetch WarmStash Cloud X-Ray Reports",
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: true,
+      },
+      inputSchema: {
+        repository: z.string().optional().describe("Optional case-insensitive repository substring filter (e.g. 'owner/repo')."),
+        workflow: z.string().optional().describe("Optional case-insensitive workflow name filter."),
+        job: z.string().optional().describe("Optional case-insensitive job name filter."),
+        days: z.number().int().min(1).max(90).optional().default(30).describe("Lookback window in days (1..=90, default: 30)."),
+        maxReports: z.number().int().min(1).max(50).optional().default(15).describe("Maximum recent verified reports to fetch (1..=50, default: 15)."),
+        useCache: z.boolean().optional().default(true).describe("Reuse locally cached raw cloud reports when present."),
+      },
+      outputSchema: FetchWarmstashCloudReportsOutputSchema,
+    },
+    wrapToolHandler("fetch_warmstash_cloud_reports", async (args, extra) => {
+      const progressToken = extra._meta?.progressToken;
+      const res = await fetchWarmstashCloudReports({
+        repository: args.repository,
+        workflow: args.workflow,
+        job: args.job,
+        days: args.days,
+        maxReports: args.maxReports,
+        useCache: args.useCache,
+        cloudBaseUrl: defaultCloudBaseUrl,
+        token: defaultCloudToken,
+        cacheDir: defaultCacheDir,
+        signal: extra.signal,
+        onProgress:
+          progressToken !== undefined
+            ? async ({ completed, total, message }) => {
+                await extra
+                  .sendNotification({
+                    method: "notifications/progress",
+                    params: { progressToken, progress: completed, total, message },
+                  })
+                  .catch(() => {});
+              }
+            : undefined,
+      });
+      const loadedSummaries = res.reports.map((item) => {
+        const { entry, deduplicated } = store.add({
+          source: item.source,
+          report: item.report,
+          enrichment: item.enrichment,
+        });
+        return {
+          ...summarizeEntry(entry),
+          fromCache: item.fromCache,
+          deduplicated,
+          cloudJobId: item.cloudJobId,
+          queueDurationMs: item.enrichment.queueDurationMs ?? null,
+        };
+      });
+      if (loadedSummaries.some((s) => !s.deduplicated)) {
+        notifyResourcesChanged();
+      }
+      const bullets = [
+        `Matched ${res.matchedJobs} verified cloud job(s) across ${res.days}d; downloaded ${res.reportsDownloaded}, cache hits ${res.cacheHits}.`,
+        `Loaded ${loadedSummaries.length} report(s) into store (total: ${store.size}).`,
+      ];
+      if (res.repoCoverage) {
+        bullets.push(
+          `Repo coverage: ${res.repoCoverage.monitoredRepos}/${res.repoCoverage.installedRepos} installed repo(s) instrumented (${res.repoCoverage.unmonitoredRepos} unmonitored).`,
+        );
+        if (res.repoCoverage.unmonitoredRepoSlugs.length > 0) {
+          bullets.push(
+            `Unmonitored repos: ${res.repoCoverage.unmonitoredRepoSlugs.slice(0, 8).join(", ")}.`,
+          );
+        }
+      }
+      for (const w of res.warnings.slice(0, 5)) {
+        bullets.push(`Warning: ${w}`);
+      }
+      safeLog(
+        res.warnings.length > 0 ? "warning" : "info",
+        "warmstash.cloud",
+        `Fetched WarmStash Cloud: ${res.matchedJobs} matched, ${loadedSummaries.length} loaded, ${res.warnings.length} warning(s).`,
+      );
+      return formatToolResponse(
+        `Fetched WarmStash Cloud X-Ray Reports (${res.days}d)`,
+        bullets,
+        {
+          cloudUrl: res.cloudUrl,
+          days: res.days,
+          matchedJobs: res.matchedJobs,
+          reportsDownloaded: res.reportsDownloaded,
+          cacheHits: res.cacheHits,
+          reports: loadedSummaries,
+          ...(res.repoCoverage ? { repoCoverage: res.repoCoverage } : {}),
+          warnings: res.warnings,
+          totalInStore: store.size,
+        },
+      );
+    }),
+  );
+
   // --- Tool 3: list_reports ---
   server.registerTool(
     "list_reports",
@@ -746,7 +859,7 @@ export function createWarmstashMcpServer(options: CreateServerOptions = {}) {
 
       if (store.size === 0) {
         bullets.push(
-          "No reports are currently loaded. Call `load_xray_reports` (local .json/.zip/dir or inlineJson) or `fetch_github_xray_reports` (repository: 'owner/repo') first.",
+          "No reports are currently loaded. Call `fetch_warmstash_cloud_reports` (after `npx @warmstash/mcp login`), `fetch_github_xray_reports` (repository: 'owner/repo'), or `load_xray_reports` (local .json/.zip/dir or inlineJson) first.",
         );
       } else if (matched.length === 0) {
         const allSummaries = store.list().map(summarizeEntry);

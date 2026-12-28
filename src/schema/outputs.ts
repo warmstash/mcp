@@ -67,6 +67,32 @@ export const FetchGithubXrayReportsOutputSchema = {
   totalInStore: z.number().int().nonnegative(),
 };
 
+export const FetchWarmstashCloudReportsOutputSchema = {
+  cloudUrl: z.string(),
+  days: z.number().int().positive(),
+  matchedJobs: z.number().int().nonnegative(),
+  reportsDownloaded: z.number().int().nonnegative(),
+  cacheHits: z.number().int().nonnegative(),
+  reports: z.array(
+    ReportSummaryOutputSchema.extend({
+      fromCache: z.boolean(),
+      deduplicated: z.boolean(),
+      cloudJobId: z.string(),
+      queueDurationMs: z.number().nullable(),
+    }).passthrough(),
+  ),
+  repoCoverage: z
+    .object({
+      installedRepos: z.number().int().nonnegative(),
+      monitoredRepos: z.number().int().nonnegative(),
+      unmonitoredRepos: z.number().int().nonnegative(),
+      unmonitoredRepoSlugs: z.array(z.string()),
+    })
+    .optional(),
+  warnings: z.array(z.string()),
+  totalInStore: z.number().int().nonnegative(),
+};
+
 export const ListReportsOutputSchema = {
   count: z.number().int().nonnegative(),
   returned: z.number().int().nonnegative(),
