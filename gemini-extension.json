@@ -1,6 +1,6 @@
 {
   "name": "warmstash",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Local MCP server and CI forensics skill for diagnosing slow or crashed GitHub Actions jobs using WarmStash X-Ray reports.",
   "contextFileName": "GEMINI.md",
   "mcpServers": {

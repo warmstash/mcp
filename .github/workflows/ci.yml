@@ -68,8 +68,8 @@ jobs:
             if (!init?.result?.serverInfo || init.result.serverInfo.name !== "warmstash-mcp") {
               throw new Error("Unexpected initialize response: " + JSON.stringify(init));
             }
-            if (!Array.isArray(tools?.result?.tools) || tools.result.tools.length !== 13) {
-              throw new Error("Expected 13 tools, got: " + JSON.stringify(tools));
+            if (!Array.isArray(tools?.result?.tools) || tools.result.tools.length !== 14) {
+              throw new Error("Expected 14 tools, got: " + JSON.stringify(tools));
             }
             console.log("Docker MCP stdio smoke test passed:", init.result.serverInfo, "tools:", tools.result.tools.length);
           '

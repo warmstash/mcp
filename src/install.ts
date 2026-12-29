@@ -93,7 +93,7 @@ compatibility: >-
   auth via gh CLI or read-only GITHUB_TOKEN to fetch X-Ray workflow artifacts.
 metadata:
   author: WarmStash
-  version: "0.2.0"
+  version: "0.3.0"
 ---
 
 # WarmStash X-Ray CI Forensics

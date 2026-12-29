@@ -2,7 +2,7 @@
   "manifest_version": "0.2",
   "name": "warmstash-mcp",
   "display_name": "WarmStash",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Local MCP server for WarmStash CI forensics, runner comparison, rightsizing, and cache ROI.",
   "author": {
     "name": "WarmStash",
@@ -22,12 +22,20 @@
         "${__dirname}/server/cli.mjs"
       ],
       "env": {
+        "WARMSTASH_TOKEN": "${user_config.warmstash_token}",
         "GITHUB_TOKEN": "${user_config.github_token}",
         "WARMSTASH_MCP_REPORTS": "${user_config.reports_dir}"
       }
     }
   },
   "user_config": {
+    "warmstash_token": {
+      "type": "string",
+      "title": "WarmStash Cloud Token (optional)",
+      "description": "Read-only ws_mcp_ token from app.warmstash.com/settings#mcp for fetch_warmstash_cloud_reports.",
+      "sensitive": true,
+      "required": false
+    },
     "github_token": {
       "type": "string",
       "title": "GitHub Token (optional)",

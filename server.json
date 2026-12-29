@@ -8,18 +8,25 @@
     "url": "https://github.com/warmstash/mcp",
     "source": "github"
   },
-  "version": "0.2.0",
+  "version": "0.3.0",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@warmstash/mcp",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"
       },
       "environmentVariables": [
+        {
+          "name": "WARMSTASH_TOKEN",
+          "description": "Optional read-only WarmStash Cloud token for fetch_warmstash_cloud_reports (or use npx @warmstash/mcp login).",
+          "isRequired": false,
+          "isSecret": true,
+          "format": "string"
+        },
         {
           "name": "GITHUB_TOKEN",
           "description": "Optional read-only GitHub token for fetch_github_xray_reports (falls back to gh auth token).",
@@ -45,12 +52,19 @@
     },
     {
       "registryType": "oci",
-      "identifier": "docker.io/boazberman/warmstash-mcp:0.2.0",
+      "identifier": "docker.io/boazberman/warmstash-mcp:0.3.0",
       "runtimeHint": "docker",
       "transport": {
         "type": "stdio"
       },
       "environmentVariables": [
+        {
+          "name": "WARMSTASH_TOKEN",
+          "description": "Optional read-only WarmStash Cloud token for fetch_warmstash_cloud_reports (from app.warmstash.com/settings#mcp).",
+          "isRequired": false,
+          "isSecret": true,
+          "format": "string"
+        },
         {
           "name": "GITHUB_TOKEN",
           "description": "Optional read-only GitHub token for fetch_github_xray_reports.",

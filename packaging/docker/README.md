@@ -2,7 +2,7 @@
 
 Local MCP server for WarmStash CI forensics, runner comparison, rightsizing, and cache ROI.
 
-Deep forensic analysis of [WarmStash X-Ray](https://github.com/warmstash/xray) GitHub Actions flight-recorder reports (`xray-report.json`): step-level bottleneck drilling, 1 Hz CPU/memory/PSI/IO traces, runner provider comparisons, Amdahl-bounded machine rightsizing with OOM/disk safety gates, and honest cache ROI. Ingests X-Ray report artifacts directly from GitHub Actions runs. **13 tools (10 read-only)**, runs locally over `stdio`, zero telemetry uploaded, non-root `node:20-alpine` image (`linux/amd64` and `linux/arm64`).
+Deep forensic analysis of [WarmStash X-Ray](https://github.com/warmstash/xray) GitHub Actions flight-recorder reports (`xray-report.json`): step-level bottleneck drilling, 1 Hz CPU/memory/PSI/IO traces, runner provider comparisons, Amdahl-bounded machine rightsizing with OOM/disk safety gates, and honest cache ROI. Syncs verified reports from WarmStash Cloud (up to 90 days, zero GitHub Artifacts) or ingests X-Ray report artifacts directly from GitHub Actions runs. **14 tools (10 read-only)**, runs locally over `stdio`, zero telemetry uploaded, non-root `node:20-alpine` image (`linux/amd64` and `linux/arm64`).
 
 - **Docs:** [warmstash.com/mcp](https://warmstash.com/mcp/)
 - **Source:** [github.com/warmstash/mcp](https://github.com/warmstash/mcp)
@@ -20,6 +20,11 @@ docker run -i --rm boazberman/warmstash-mcp
 docker run -i --rm \
   -v /path/to/xray-reports:/reports:ro \
   boazberman/warmstash-mcp --reports /reports
+
+# Optional read-only token for fetch_warmstash_cloud_reports (from app.warmstash.com/settings#mcp)
+docker run -i --rm \
+  -e WARMSTASH_TOKEN \
+  boazberman/warmstash-mcp
 
 # Optional read-only token for fetch_github_xray_reports
 docker run -i --rm \
@@ -51,11 +56,12 @@ docker mcp catalog create boazberman/warmstash-mcp --title "WarmStash MCP"
 docker mcp catalog server add boazberman/warmstash-mcp --server docker://boazberman/warmstash-mcp:latest
 ```
 
-## Tools (13)
+## Tools (14)
 
 | Tool | Purpose |
 | :--- | :--- |
 | `load_xray_reports` | Load local `.json`, `.zip`, directories, or inline JSON reports into the session store |
+| `fetch_warmstash_cloud_reports` | Query up to 90 days of verified org X-Ray reports and `Metadata: Read-only` repository coverage from WarmStash Cloud |
 | `fetch_github_xray_reports` | Download X-Ray artifacts from GitHub Actions with Jobs API enrichment and local disk cache |
 | `list_reports` | List and filter loaded reports by provider, repo, workflow, job, SKU, or failed status (paginated) |
 | `clear_reports` | Remove specific report IDs/aliases or clear the entire session store |
