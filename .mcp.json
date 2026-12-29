@@ -4,7 +4,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "@warmstash/mcp@0.3.0"
+        "@warmstash/mcp@0.3.1"
       ]
     }
   }

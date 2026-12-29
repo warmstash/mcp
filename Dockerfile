@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM node:20-alpine AS builder
+FROM --platform=$BUILDPLATFORM node:20-alpine AS builder
 WORKDIR /build
 
 COPY package.json package-lock.json tsconfig.json ./
@@ -15,7 +15,6 @@ WORKDIR /app
 ENV NODE_ENV=production
 
 COPY package.json package-lock.json LICENSE ./
-RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 COPY --from=builder /build/dist/cli.mjs ./dist/cli.mjs
 
 LABEL org.opencontainers.image.title="WarmStash MCP Server" \
