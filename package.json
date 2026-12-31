@@ -1,6 +1,6 @@
 {
   "name": "@warmstash/mcp",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "mcpName": "io.github.warmstash/mcp",
   "description": "Local MCP server for WarmStash CI build analysis, multi-provider runner comparison, machine rightsizing, and cache ROI",
   "author": {

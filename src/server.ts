@@ -70,7 +70,7 @@ import {
 } from "./telemetry/session-logger.js";
 
 export const SERVER_NAME = "warmstash-mcp";
-export const SERVER_VERSION = "0.3.1";
+export const SERVER_VERSION = "0.3.2";
 
 const CatalogProviderIdSchema = z.enum(CATALOG_PROVIDER_IDS);
 const DetailLevelSchema = z

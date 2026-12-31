@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "warmstash",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Local MCP server for WarmStash CI forensics, runner comparison, rightsizing, and cache ROI.",
   "author": {
     "name": "WarmStash",
