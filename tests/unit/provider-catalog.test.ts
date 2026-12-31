@@ -102,5 +102,16 @@ describe("provider catalog, detection, billing, and SKU resolution", () => {
     const ratio = computeSkuRatio(slow.hardware, fast.hardware, "single_thread");
     assert.equal(ratio.source, "catalog");
     assert.ok(ratio.ratio > 1.5);
+
+    const turin = baseReport({
+      hardware: { cpu_model: "AMD EPYC 9V45 96-Core Processor", cpu_sku_key: null },
+    });
+    const gnr = baseReport({
+      hardware: { cpu_model: "Intel(R) Xeon(R) 6973P-C", cpu_sku_key: null },
+    });
+    assert.equal(resolveCpuSku(turin.hardware)?.skuKey, "epyc-9v45");
+    assert.equal(resolveCpuSku(turin.hardware)?.tier, "fast");
+    assert.equal(resolveCpuSku(gnr.hardware)?.skuKey, "xeon-6973p-c");
+    assert.equal(resolveCpuSku(gnr.hardware)?.tier, "fast");
   });
 });
